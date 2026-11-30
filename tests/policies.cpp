@@ -339,7 +339,7 @@ TEST_CASE("offline replay preserves the saved state of its strategy", "[policy-p
         // Offline replay proposes nothing, so it must not construct the strategy.
         config.useStrategy(
             "stateful",
-            [&constructed](alpakaTune::TuningProblem const&, std::uint64_t)
+            [&constructed](alpakaTune::StrategySetup const&)
             {
                 constructed = true;
                 return std::unique_ptr<alpakaTune::ParameterStrategy>{};

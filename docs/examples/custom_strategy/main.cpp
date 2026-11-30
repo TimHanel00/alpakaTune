@@ -43,11 +43,17 @@ struct AddOne
 class HillClimb final : public alpakaTune::ParameterStrategy
 {
 public:
-    HillClimb(alpakaTune::TuningProblem const& problem, std::uint64_t seed) : m_random(seed)
+    explicit HillClimb(alpakaTune::StrategySetup const& setup) : m_random(setup.seed)
     {
-        // Start at the middle choice of every dimension.
-        for(auto const& dimension : problem.dimensions)
-            m_best.push_back(coordinate((dimension.cardinality - 1u) / 2u, dimension.cardinality));
+        // The option "start" chooses where the climb begins: at the middle choice
+        // of every dimension, or at the first one.
+        auto const start = setup.options.find("start");
+        auto const where = start == setup.options.end() ? std::string{"middle"} : start->second;
+        if(where != "middle" && where != "first")
+            throw std::invalid_argument{"hill_climb: option start must be middle or first, not " + where};
+        for(auto const& dimension : setup.problem.dimensions)
+            m_best.push_back(
+                where == "first" ? 0.0f : coordinate((dimension.cardinality - 1u) / 2u, dimension.cardinality));
     }
 
     [[nodiscard]] auto recommend(alpakaTune::StrategyContext const& context)
@@ -129,7 +135,7 @@ private:
 
 // [strategy-end]
 
-int main()
+int main(int argc, char** argv)
 {
     auto device
         = alpaka::onHost::makeDeviceSelector(alpaka::onHost::DeviceSpec{alpaka::api::host, alpaka::deviceKind::cpu})
@@ -142,14 +148,24 @@ int main()
     auto frame = alpaka::onHost::FrameSpec{Index{4u}, Index{256u}, alpaka::exec::cpuSerial};
 
     // [select-begin]
+    auto const makeHillClimb
+        = [](alpakaTune::StrategySetup const& setup) { return std::make_unique<HillClimb>(setup); };
+    // A registered strategy can be named in YAML: `tuning.strategy: hill_climb`.
+    alpakaTune::registerStrategy("hill_climb", makeHillClimb);
+
     auto config = alpakaTune::TunerConfig{};
-    config.selection = alpakaTune::SelectionPolicy::fixed;
-    config.runsPerCandidate = config.minimumRunsPerCandidate = 3u;
-    config.maximumExecutions = 300u;
-    config.useStrategy(
-        "hill_climb",
-        [](alpakaTune::TuningProblem const& problem, std::uint64_t seed)
-        { return std::make_unique<HillClimb>(problem, seed); });
+    if(argc == 2)
+    {
+        config = alpakaTune::TunerConfig::fromYaml(argv[1]);
+    }
+    else
+    {
+        // Without a YAML file, select the strategy and its options in code.
+        config.selection = alpakaTune::SelectionPolicy::fixed;
+        config.runsPerCandidate = config.minimumRunsPerCandidate = 3u;
+        config.maximumExecutions = 300u;
+        config.useStrategy("hill_climb", makeHillClimb, {{"start", "first"}});
+    }
 
     auto const batchSizes = alpakaTune::RVals{8u, 16u, 32u, 64u, 128u, 256u, 512u, 1024u};
     auto tuner = alpakaTune::makeTuner(config, alpakaTune::TunableBundle{batchSize(batchSizes)}, device, "add-one");

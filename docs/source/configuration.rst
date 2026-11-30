@@ -89,7 +89,11 @@ Settings you are likely to change
      - Choose the independent policies in :doc:`execution_modes`.
    * - ``strategy``
      - Start with ``exhaustive`` for a small space. Choose another
-       :doc:`strategy <strategies>` for a larger search.
+       :doc:`strategy <strategies>` for a larger search, or the name of a
+       strategy that your program registered.
+   * - ``strategy_options``
+     - Map of settings handed to a custom strategy; see
+       :ref:`custom-strategies`. Built-in strategies take none.
    * - ``runs_per_candidate`` / ``minimum_runs_per_candidate``
      - Online/fixed cap and minimum before confidence retirement. The minimum
        defaults to the cap when loaded from YAML.
