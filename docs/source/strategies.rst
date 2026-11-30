@@ -4,9 +4,9 @@ Strategies
 Start with ``exhaustive`` for a small space so every candidate can be tested.
 For larger spaces, ``random`` is a simple sampling baseline;
 ``simulated_annealing`` and ``bayesian_optimization`` use prior observations to
-propose new points. ``learned_hybrid`` is useful when you have a compatible
-trained model; missing or incompatible models use its configured random
-fallback. No strategy can compensate for an invalid candidate space.
+propose new points. When none of them fits, write your own; see
+:ref:`custom-strategies`. No strategy can compensate for an invalid candidate
+space.
 
 Change ``config.strategy`` in C++, or the ``tuning.strategy`` field in your
 complete YAML file. The snippet below is only a configuration fragment.
@@ -49,15 +49,25 @@ counts, record state, confidence status, and the result of a rank comparison to
 the current best record. ``isFinished()`` lets a strategy wait for a stable
 result instead of treating a partial configuration as final.
 
-Automatic spaces use stable candidate IDs rather than nearest-coordinate
-mapping. The context exposes ``hasCandidateCatalog()``, ``candidateCount()``,
-``candidateConfiguration(id)``, ``candidateAvailable(id)``,
-``candidateValid(id)``, and ``candidateObservation(id)``. A custom strategy must
-opt in through ``supportsCandidateCatalog()`` and implement
-``recommendCandidate()`` to return a registered ID. It can handle exact-ID
-feedback through ``candidateRecommendationResult()`` and
-``candidateInvalidated()``. Existing normalized custom strategies continue to
-work with manual spaces. See :doc:`automatic_spaces` for catalog generation.
+Every candidate also has a stable ID. The context exposes
+``candidateCount()``, ``candidateConfiguration(id)``,
+``candidateObservation(id)`` and three predicates:
+
+* ``candidateAvailable(id)``: proposing the candidate now would start a
+  measurement;
+* ``candidateValid(id)``: the candidate has not been excluded by a
+  restriction, an application invalidation or a missing metric;
+* ``candidatePermitted(id)``: the candidate is valid and the tuning-space
+  restrictions accept it. This evaluates the restrictions without launching,
+  so a strategy can rank only permitted candidates.
+
+In an explicit Cartesian space the ID is the row-major index and a strategy
+may use either IDs or normalized vectors. Automatic spaces identify candidates
+by ID only (``hasCandidateCatalog()`` is true): a strategy must opt in through
+``supportsCandidateCatalog()`` and implement ``recommendCandidate()`` to
+return a registered ID. It can handle exact-ID feedback through
+``candidateRecommendationResult()`` and ``candidateInvalidated()``. See
+:doc:`automatic_spaces` for catalog generation.
 
 Timing records and comparisons
 ------------------------------
@@ -100,22 +110,6 @@ lower-confidence-bound proposal. For automatic spaces, built-in strategies
 select registered candidate IDs and incorporate newly generated catalog entries;
 ``exhaustive`` covers the current catalog, which may trigger further generation.
 
-``learned_hybrid`` loads a compact offline-trained candidate ranker and scores
-a bounded, deterministically sampled candidate pool in batches. It reserves
-part of its recommendations for diverse or uncertain points. The shared model
-remains frozen while a small residual adapter learns from retired measurements
-in the current context and re-sorts only the active pool. Its coefficients,
-retained residual observations, partial-batch count, and fit count are stored
-with compatible history and restored only for the exact same model artifact.
-The core tuner still stores its full legality and runtime-history bookkeeping;
-the pool specifically bounds learned inference and learned candidate metadata.
-To train a model, use the separate `alpakaTune-ml
-<https://github.com/TimHanel00/alpakaTune-ml>`_ repository. Set ``learning.model``
-to the resulting artifact's path, or use a model bundled with your installation.
-Automatic spaces require learned feature schema 2; schema 1 remains supported
-for manual spaces. A catalog's numeric coordinates are model features, while
-its stable IDs identify the configurations and their measurements.
-
 Select one in YAML:
 
 .. code-block:: yaml
@@ -126,11 +120,66 @@ Select one in YAML:
 
 A numeric seed is a deterministic base seed. The tuner mixes it with the
 stable tuning-context fingerprint, so the same context is reproducible while
-different kernels and identity entries do not receive identical random or
-learned candidate streams. Use ``random_seed: nondeterministic`` only when a
-fresh, non-reproducible stream is explicitly desired.
+different kernels and identity entries do not receive identical random
+candidate streams. Use ``random_seed: nondeterministic`` only when a
+fresh, non-reproducible stream is explicitly desired. Seeded strategies are
+reproducible for one C++ standard library; the standard does not fix the
+sequences of its random distributions.
 
-Custom strategies derive from ``alpakaTune::ParameterStrategy`` and implement
-``recommend(StrategyContext const&)``. The only required output is a valid
-normalized vector. They may override ``recommendationResult`` when their state
-must react to the shared tuner's admission result.
+.. _custom-strategies:
+
+Custom strategies
+-----------------
+
+A custom strategy derives from ``alpakaTune::ParameterStrategy`` and implements
+``recommend(StrategyContext const&)``; every other member is optional. Select
+it in code with ``TunerConfig::useStrategy(name, factory)``. YAML cannot name a
+custom strategy, because it is an object of your program.
+
+.. literalinclude:: ../examples/custom_strategy/main.cpp
+   :language: cpp
+   :start-after: [select-begin]
+   :end-before: [select-end]
+   :dedent: 4
+
+The tuner calls the factory once per tuner, at its first launch, when the
+launch types are known. It passes two arguments:
+
+* a ``TuningProblem`` that describes the task: kernel and launch-specification
+  type names, the context entries given to ``makeTuner``, a ``workloadId`` that
+  is independent of the device, the device's hardware limits as reported by
+  alpaka, and one ``TuningDimension`` per normalized parameter with its name,
+  kind (runtime, compile-time, launch or categorical), number of choices and,
+  where the choices are numeric, their values;
+* the seed described above. A strategy that draws all random decisions from it
+  keeps the run reproducible.
+
+The complete strategy of this example measures the neighbours of the best
+configuration it has found:
+
+.. literalinclude:: ../examples/custom_strategy/main.cpp
+   :language: cpp
+   :start-after: [strategy-begin]
+   :end-before: [strategy-end]
+
+The optional members connect a strategy to the rest of the tuner:
+
+* ``recommendationResult()`` reports what the tuner did with each proposal.
+  The tuner neither repairs a rejected proposal nor asks the strategy to
+  retry internally; it calls ``recommend()`` again. After
+  ``maximum_consecutive_strategy_retries`` rejections in a row, fixed
+  selection ends exploration and adaptive selection measures the best known
+  configuration instead.
+* ``saveState()`` returns text that the tuner stores unchanged in both history
+  files, next to the measurements. A later tuner hands it to
+  ``restoreState()`` of the strategy with the same name. Returning ``false``
+  rejects a state, for example one written by an older version; the tuner then
+  offers the copy of the other history file, if there is one. Include your own
+  version marker and whatever identifies the data the state depends on.
+* ``status()`` returns a short diagnostic text that appears as
+  ``TunerInfo::strategyStatus``. ``Tuner::strategy()`` returns the object
+  itself for richer diagnostics through ``dynamic_cast``.
+
+A strategy is called only from the thread that enqueues on its tuner. The
+example is built and run by the test suite; its sources are in
+``docs/examples/custom_strategy``.

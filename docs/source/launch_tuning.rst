@@ -24,8 +24,8 @@ Candidate values can come from application configuration or device discovery.
 These generators build explicit lists before tuning. To declare a bounded
 domain whose combinations are generated progressively from feedback, use
 ``autoCandidates`` as described in :doc:`automatic_spaces`.
-``markTunable`` and ``Tunable`` are compatibility forms; new code can use the
-marker directly as above.
+``markTunable(marker)`` is an equivalent, more explicit spelling of a marker
+argument.
 
 Multidimensional tunables
 -------------------------

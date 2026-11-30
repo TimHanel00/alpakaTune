@@ -65,7 +65,8 @@ Inspect progress without parsing logs
 field is empty for unmeasured launches and custom objectives. ``info`` is a
 read-only snapshot: candidate count, tracked execution count, rejection counts,
 and selection/completion diagnostics. ``lastConfig()`` identifies the launch
-that actually ran; ``history()`` contains successful executions in order.
+that actually ran; ``history()`` contains the most recent successful
+executions in order and ``launchCount()`` their total number.
 ``info().explorationComplete`` matches ``completed()``;
 ``info().selectionLocked`` reports a fixed winner available for replay.
 Adaptive exploration completion does not imply a locked winner. Offline adaptive
@@ -89,7 +90,7 @@ When is online tuning worthwhile?
 ---------------------------------
 
 Synchronization, strategy work, exploration, and statistics add application
-cost beyond the measured kernel runtime. The existing short-kernel diagnostic
+cost beyond the measured kernel runtime. The short-kernel diagnostic
 uses a 200-microsecond threshold and a representative 20--40-microsecond
 instrumentation estimate; actual overhead depends on the backend and workload.
 Treat that estimate as guidance, not a measured guarantee for your application.

@@ -2,12 +2,13 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include "BackendSelection.hpp"
 #include "ExampleHelper.hpp"
 #include "config.h"
 
 #include <alpaka/alpaka.hpp>
 
-#include <tuning.hpp>
+#include <alpakaTune/alpakaTune.hpp>
 
 #include <cstdio>
 #include <random>
@@ -366,7 +367,7 @@ int example(auto const deviceSpec, auto const computeExec)
 
 auto main(int argc, char** argv) -> int
 {
-    if(!alpakaTune::consumeBackendOptions(argc, argv))
+    if(!alpakaTune::example::consumeBackendOptions(argc, argv))
         return EXIT_FAILURE;
     using namespace alpaka;
 
@@ -396,7 +397,7 @@ auto main(int argc, char** argv) -> int
     return onHost::executeForEach(
         [=](alpaka::concepts::BackendSpec auto const& backend)
         {
-            if(!alpakaTune::backendSelected(backend))
+            if(!alpakaTune::example::backendSelected(backend))
                 return EXIT_SUCCESS;
             auto selector = onHost::makeDeviceSelector(alpaka::onHost::DeviceSpec{backend});
             if(!selector.isAvailable())

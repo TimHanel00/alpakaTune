@@ -198,9 +198,11 @@ TEST_CASE("strategy names round-trip through their YAML spelling", "[strategy]")
         {StrategyKind::exhaustive,
          StrategyKind::random,
          StrategyKind::simulatedAnnealing,
-         StrategyKind::bayesianOptimization,
-         StrategyKind::learnedHybrid})
+         StrategyKind::bayesianOptimization})
         CHECK(alpakaTune::strategyFromName(alpakaTune::strategyName(kind)) == kind);
+    // A custom strategy is an object; YAML cannot name one.
+    CHECK(alpakaTune::strategyName(StrategyKind::custom) == std::string_view{"custom"});
+    CHECK_THROWS_AS(alpakaTune::strategyFromName("custom"), std::runtime_error);
     CHECK(alpakaTune::strategyName(StrategyKind::simulatedAnnealing) == std::string_view{"simulated_annealing"});
     CHECK(alpakaTune::strategyName(static_cast<StrategyKind>(99)) == std::string_view{"unknown"});
     CHECK_THROWS_AS(alpakaTune::strategyFromName("annealing"), std::runtime_error);
@@ -239,6 +241,7 @@ TEST_CASE("a context without a catalog reports no candidates", "[strategy]")
     CHECK(context.candidateConfiguration(0u).empty());
     CHECK_FALSE(context.candidateAvailable(0u));
     CHECK_FALSE(context.candidateValid(0u));
+    CHECK_FALSE(context.candidatePermitted(0u));
     CHECK_FALSE(context.candidateObservation(0u));
 }
 

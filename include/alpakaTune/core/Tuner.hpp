@@ -11,7 +11,6 @@
 #include "alpakaTune/core/peripherals/CandidateQueue.hpp"
 #include "alpakaTune/core/peripherals/ExecutionRuntimeSummary.hpp"
 #include "alpakaTune/core/timing/KernelTimer.hpp"
-#include "alpakaTune/model/LearnedModelContext.hpp"
 #include "alpakaTune/space/CandidateSpace.hpp"
 #include "alpakaTune/store/RuntimeHistory.hpp"
 #include "alpakaTune/strategy/StrategyFactory.hpp"
@@ -363,28 +362,6 @@ namespace alpakaTune
             return output.str();
         }
 
-        inline auto fileFingerprint(std::filesystem::path const& path) -> std::string
-        {
-            auto input = std::ifstream{path, std::ios::binary};
-            if(!input)
-                return "unavailable";
-            auto value = std::uint64_t{14'695'981'039'346'656'037ull};
-            auto buffer = std::array<char, 64u * 1024u>{};
-            while(input)
-            {
-                input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-                auto const count = input.gcount();
-                for(std::streamsize index = 0; index < count; ++index)
-                {
-                    value ^= static_cast<unsigned char>(buffer[static_cast<std::size_t>(index)]);
-                    value *= 1'099'511'628'211ull;
-                }
-            }
-            std::ostringstream output;
-            output << std::hex << std::setw(16) << std::setfill('0') << value;
-            return output.str();
-        }
-
         /** Mix a stable context fingerprint into a configured base seed. */
         [[nodiscard]] inline auto contextSeed(std::uint64_t baseSeed, std::string_view fingerprint) noexcept
             -> std::uint64_t
@@ -526,6 +503,10 @@ namespace alpakaTune
      * performed best across those changes, which depends on the application. To
      * tune for an exact problem size, use one tuner instance per problem size, for
      * example by passing the size as a context string to makeTuner().
+     *
+     * @attention A tuner is not synchronized. Calls on one tuner, including
+     * enqueue and the queries, must not overlap; give each thread its own tuner
+     * or serialize the calls.
      */
     template<typename T_TunablesType, typename T_Context, typename T_MetricPolicy>
     class Tuner
@@ -623,10 +604,7 @@ namespace alpakaTune
             return m_explorationComplete;
         }
 
-        /** Backward-compatible policy-completion query.
-         *
-         * Equivalent to isTuningComplete(). It never controls application lifetime.
-         */
+        /** Short form of isTuningComplete(). It never controls application lifetime. */
         [[nodiscard]] auto completed() const noexcept -> bool
         {
             return isTuningComplete();
@@ -648,11 +626,20 @@ namespace alpakaTune
             return m_loadedFromCache;
         }
 
-        /** @brief Configured proposal strategy, including an explicit learned kind.
-         */
+        /** @brief Configured proposal strategy. */
         [[nodiscard]] auto strategyKind() const noexcept -> StrategyKind
         {
             return m_defaults.strategy;
+        }
+
+        /** @brief The strategy object of this tuner.
+         *
+         * Null before the first launch and during offline replay, which proposes
+         * nothing. A custom strategy can be inspected through dynamic_cast.
+         */
+        [[nodiscard]] auto strategy() const noexcept -> ParameterStrategy const*
+        {
+            return m_strategy.get();
         }
 
         /** @brief Return the current measured winner's Cartesian index.
@@ -685,19 +672,32 @@ namespace alpakaTune
             return normalizedConfiguration(candidate);
         }
 
-        /** @brief Ordered successfully submitted launches in this process.
+        /** @brief Most recent successfully submitted launches in this process, oldest first.
+         *
+         * At least the last TunerConfig::executionHistoryLimit launches are
+         * retained; older records are dropped, so the span is not the complete
+         * launch sequence of a long run. Use launchCount() for the number of
+         * launches and ExecutedConfiguration::executionIndex for the number of one
+         * launch.
          *
          * Record metadata is read-only; each record's validity flag remains mutable.
+         * The span is invalidated by the next enqueue.
          */
         [[nodiscard]] auto history() const noexcept -> std::span<ExecutedConfiguration const>
         {
             return m_executionHistory;
         }
 
+        /** @brief Number of launches this tuner submitted successfully in this process. */
+        [[nodiscard]] auto launchCount() const noexcept -> std::size_t
+        {
+            return m_launchCount;
+        }
+
         /** @brief Summarize recorded launch runtimes and the minimum's configuration.
          *
-         * Uses raw current-process execution history, excluding untimed launches and
-         * restored samples. Returns nullopt when no launch runtime was recorded.
+         * Uses the launches retained in history(), excluding untimed launches and
+         * restored samples. Returns nullopt when none of them recorded a runtime.
          * The minimum sample need not belong to the tuner's statistical winner.
          */
         [[nodiscard]] auto executionRuntimeSummary() const -> std::optional<ExecutionRuntimeSummary>
@@ -706,6 +706,9 @@ namespace alpakaTune
         }
 
         /** @brief Most recent configuration that was successfully submitted.
+         *
+         * The reference is invalidated by the next enqueue; copy the record, or
+         * only its `valid` handle, to keep it longer.
          * @throws std::logic_error before the first successful enqueue.
          */
         [[nodiscard]] auto lastConfig() const -> ExecutedConfiguration const&
@@ -731,6 +734,8 @@ namespace alpakaTune
                    && !m_histories.at(candidate).empty())
                     ++measured;
             auto result = TunerInfo{
+                .budget = std::nullopt,
+                .space = {},
                 .exploration = m_defaults.exploration,
                 .selection = m_defaults.selection,
                 .explorationComplete = m_explorationComplete,
@@ -763,8 +768,7 @@ namespace alpakaTune
                 .runtimeMeasurementSource = runtimeMeasurementSource(),
                 .bestCandidateIndex = std::nullopt,
                 .bestConfiguration = std::nullopt,
-                .learnedStatus = std::nullopt,
-                .learnedAdapterUpdateCount = 0u,
+                .strategyStatus = strategyStatus(),
                 .unseenAcceptedCount = m_unseenAcceptedCount,
                 .revisitAcceptedCount = m_revisitAcceptedCount,
                 .activeDuplicateAcceptedCount = m_activeDuplicateAcceptedCount,
@@ -782,11 +786,6 @@ namespace alpakaTune
             {
                 result.bestCandidateIndex = m_bestCandidate;
                 result.bestConfiguration = normalizedConfiguration(m_bestCandidate);
-            }
-            if(auto const* learned = dynamic_cast<LearnedHybridStrategy const*>(m_strategy.get()))
-            {
-                result.learnedStatus = learnedHybridStatusName(learned->status());
-                result.learnedAdapterUpdateCount = learned->adapterUpdateCount();
             }
             if(m_budget)
                 result.budget = BudgetInfo{
@@ -847,7 +846,7 @@ namespace alpakaTune
                                                                  : std::chrono::steady_clock::time_point{};
             if(pending.measure)
                 recordMetric(pending.candidateIndex, value, pending.beginActivation, pending.endActivation);
-            auto& execution = m_executionHistory.at(pending.executionIndex);
+            auto& execution = m_executionHistory.back();
             execution.metricValue = value;
             execution.measured = pending.measure;
             m_pendingMetric.reset();
@@ -1037,17 +1036,7 @@ namespace alpakaTune
                 .measured = call.runtimeSeconds.has_value(),
                 .tuningComplete = isTuningComplete(),
                 .loadedFromCache = m_loadedFromCache,
-                .learnedStatus = tunerInfo.learnedStatus,
-                .learnedAdapterUpdateCount = tunerInfo.learnedAdapterUpdateCount};
-        }
-
-        template<typename T_Queue, typename T_FrameSpec, typename T_Kernel, typename... T_Args>
-        void tune(
-            T_Queue const& queue,
-            T_FrameSpec const& frameSpec,
-            alpaka::KernelBundle<T_Kernel, T_Args...> const& prototype)
-        {
-            enqueue(queue, frameSpec, prototype);
+                .strategyStatus = tunerInfo.strategyStatus};
         }
 
     private:
@@ -1543,13 +1532,23 @@ namespace alpakaTune
                 .recommendationSeconds = m_recommendationSecondsSinceLastLaunch,
                 .measured = call.runtimeSeconds.has_value(),
                 .tuningComplete = m_explorationComplete,
-                .loadedFromCache = m_loadedFromCache};
+                .loadedFromCache = m_loadedFromCache,
+                .strategyStatus = strategyStatus()};
+        }
+
+        /** Diagnostic text of the strategy, absent when it reports none. */
+        [[nodiscard]] auto strategyStatus() const -> std::optional<std::string>
+        {
+            if(m_strategy)
+                if(auto status = m_strategy->status(); !status.empty())
+                    return status;
+            return std::nullopt;
         }
 
         void requirePendingMetric() const
         {
             if(!m_pendingMetric || m_executionHistory.empty()
-               || m_pendingMetric->executionIndex != m_executionHistory.size() - 1u)
+               || m_pendingMetric->executionIndex != m_executionHistory.back().executionIndex)
                 throw std::logic_error{"The most recent enqueue is not awaiting a custom metric."};
         }
 
@@ -1714,7 +1713,9 @@ namespace alpakaTune
         }
 
         template<typename T_Entry>
-        void appendDomainProjector(T_Entry const& entry, std::vector<std::vector<std::size_t>>& parents)
+        void appendDomainProjector(
+            [[maybe_unused]] T_Entry const& entry,
+            std::vector<std::vector<std::size_t>>& parents)
         {
             using Values = typename T_Entry::ValuesType;
             constexpr auto index = Traits::template index<T_Entry::name>;
@@ -1910,8 +1911,9 @@ namespace alpakaTune
             }
         }
 
+        /** Numeric value of one choice, or nullopt for types and other non-numeric choices. */
         template<typename T_Value>
-        [[nodiscard]] static auto learnedNumericValue(T_Value const& value, std::size_t component)
+        [[nodiscard]] static auto numericChoiceValue(T_Value const& value, std::size_t component)
             -> std::optional<float>
         {
             using Type = std::remove_cvref_t<T_Value>;
@@ -1936,43 +1938,39 @@ namespace alpakaTune
         }
 
         template<typename T_Entry>
-        void appendLearnedDimensions(
-            LearnedModelContextDescriptor& descriptor,
-            std::size_t& offset,
-            T_Entry const& entry) const
+        void appendTuningDimensions(TuningProblem& problem, std::size_t& offset, T_Entry const& entry) const
         {
             using Values = typename T_Entry::ValuesType;
             constexpr auto arity = detail::candidateDimensionCount<Values>;
             auto kind = []
             {
                 if constexpr(detail::isReservedLaunchName<T_Entry::name>)
-                    return LearnedDimensionKind::launch;
+                    return TuningDimensionKind::launch;
                 else if constexpr(detail::isListedMdCandidates<Values>)
-                    return LearnedDimensionKind::categorical;
+                    return TuningDimensionKind::categorical;
                 else if constexpr(detail::isRVals<Values>)
-                    return LearnedDimensionKind::runtime;
+                    return TuningDimensionKind::runtime;
                 else if constexpr(detail::isCVals<Values>)
-                    return LearnedDimensionKind::compileTime;
+                    return TuningDimensionKind::compileTime;
                 else
-                    return LearnedDimensionKind::categorical;
+                    return TuningDimensionKind::categorical;
             }();
             if constexpr(detail::isAutomaticCandidates<Values> && !detail::isReservedLaunchName<T_Entry::name>)
                 if(entry.values.categorical())
-                    kind = LearnedDimensionKind::categorical;
+                    kind = TuningDimensionKind::categorical;
             for(std::size_t component = 0u; component < arity; ++component)
             {
-                auto dimension = LearnedDimensionDescriptor{
+                auto dimension = TuningDimension{
                     .name = std::string{T_Entry::nameView()},
                     .kind = kind,
                     .cardinality = m_dimensionSizes.at(offset + component),
                     .componentIndex = component,
                     .vectorArity = arity,
                     .concreteValues = {}};
-                if(dimension.cardinality <= 4096u)
+                auto const listed = dimension.cardinality <= TuningDimension::maximumListedValues;
+                if(listed)
                     dimension.concreteValues.reserve(dimension.cardinality);
-                for(std::size_t candidate = 0u;
-                    candidate < (dimension.cardinality <= 4096u ? dimension.cardinality : 0u);
-                    ++candidate)
+                for(std::size_t candidate = 0u; candidate < (listed ? dimension.cardinality : 0u); ++candidate)
                 {
                     auto indices = std::array<std::size_t, dimensionCount>{};
                     indices[offset + component] = candidate;
@@ -1982,7 +1980,7 @@ namespace alpakaTune
                             indices,
                             [&numeric, component](auto const& value)
                             {
-                                numeric = learnedNumericValue(value, component);
+                                numeric = numericChoiceValue(value, component);
                                 return true;
                             }));
                     if(!numeric)
@@ -1992,70 +1990,37 @@ namespace alpakaTune
                     }
                     dimension.concreteValues.push_back(*numeric);
                 }
-                descriptor.dimensions.push_back(std::move(dimension));
+                problem.dimensions.push_back(std::move(dimension));
             }
             offset += arity;
         }
 
-        static void appendLearnedHashFeatures(
-            LearnedModelContextDescriptor& descriptor,
-            std::string_view prefix,
-            std::string_view value)
+        /** @brief Describe this tuner's task for a strategy and for the complete history. */
+        [[nodiscard]] auto tuningProblem() const -> TuningProblem
         {
-            auto const hashes = learnedSignedHashFeatures(value, 8u);
-            for(std::size_t index = 0u; index < hashes.size(); ++index)
-                descriptor.contextFeatures.push_back(
-                    {std::string{prefix} + "_hash_" + std::to_string(index), hashes[index]});
-        }
-
-        [[nodiscard]] auto learnedModelContext() const -> LearnedModelContextDescriptor
-        {
-            auto descriptor = LearnedModelContextDescriptor{};
-            descriptor.schemaVersion = m_space.usesCandidateCatalog() ? 2u : 1u;
             auto const properties = contextDeviceProperties();
-            descriptor.deviceClass = properties.warpSize > 1u ? LearnedDeviceClass::gpu : LearnedDeviceClass::cpu;
-            auto domainSizeFeature = std::log1p(static_cast<float>(m_candidateCount));
-            if(m_space.usesCandidateCatalog())
-            {
-                domainSizeFeature = 0.0f;
-                for(auto size : m_dimensionSizes)
-                    domainSizeFeature += std::log(static_cast<float>(size));
-            }
-            descriptor.contextFeatures = {
-                {"candidate_count_log1p", domainSizeFeature},
-                {"dimension_count", static_cast<float>(dimensionCount)},
-                {"multiprocessor_count", static_cast<float>(properties.multiProcessorCount)},
-                {"warp_size", static_cast<float>(properties.warpSize)},
-                {"max_threads_per_block", static_cast<float>(properties.maxThreadsPerBlock)},
-                {"max_blocks_per_grid_log1p", std::log1p(static_cast<float>(properties.maxBlocksPerGrid))},
-                {"global_memory_bytes_log1p", std::log1p(static_cast<float>(properties.globalMemCapacityBytes))},
-                {"shared_memory_per_block_bytes_log1p",
-                 std::log1p(static_cast<float>(properties.sharedMemPerBlockBytes))},
-            };
-            auto identity = std::string{};
-            for(auto const& entry : detail::contextNames(m_context))
-            {
-                identity += entry;
-                identity.push_back('\n');
-            }
-            appendLearnedHashFeatures(descriptor, "kernel", m_kernelName);
-            appendLearnedHashFeatures(descriptor, "launch", m_launchSpecification);
-            appendLearnedHashFeatures(descriptor, "context", identity);
-            appendLearnedHashFeatures(descriptor, "device", properties.getName());
+            auto problem = TuningProblem{
+                .kernel = m_kernelName,
+                .launchSpecification = m_launchSpecification,
+                .context = detail::contextNames(m_context),
+                .workloadId = workloadId(),
+                .device
+                = {.name = std::string{properties.getName()},
+                   .multiProcessorCount = static_cast<std::size_t>(properties.multiProcessorCount),
+                   .warpSize = static_cast<std::size_t>(properties.warpSize),
+                   .maxThreadsPerBlock = static_cast<std::size_t>(properties.maxThreadsPerBlock),
+                   .maxBlocksPerGrid = static_cast<std::size_t>(properties.maxBlocksPerGrid),
+                   .globalMemCapacityBytes = static_cast<std::size_t>(properties.globalMemCapacityBytes),
+                   .sharedMemPerBlockBytes = static_cast<std::size_t>(properties.sharedMemPerBlockBytes)},
+                .dimensions = {},
+                .candidateCount = m_candidateCount,
+                .candidateCatalog = m_space.usesCandidateCatalog()};
             auto offset = std::size_t{};
             std::apply(
-                [this, &descriptor, &offset](auto const&... entries)
-                { (appendLearnedDimensions(descriptor, offset, entries), ...); },
+                [this, &problem, &offset](auto const&... entries)
+                { (appendTuningDimensions(problem, offset, entries), ...); },
                 m_tunables.entries());
-            if(m_defaults.strategy == StrategyKind::learnedHybrid)
-            {
-                if(!m_space.usesCandidateCatalog())
-                    descriptor.legalCandidates.resize(m_candidateCount);
-                for(std::size_t candidate = 0u; candidate < descriptor.legalCandidates.size(); ++candidate)
-                    descriptor.legalCandidates[candidate] = static_cast<std::uint8_t>(
-                        candidateUsable(candidate) && candidateAccepted(indicesFor(candidate)));
-            }
-            return descriptor;
+            return problem;
         }
 
         template<typename T_Entry>
@@ -2370,7 +2335,13 @@ namespace alpakaTune
 
         [[nodiscard]] auto recordExecution(std::size_t candidate, std::optional<double> runtimeSeconds) -> std::size_t
         {
-            auto const executionIndex = m_executionHistory.size();
+            // Dropping the older half at once keeps the records contiguous for history() at
+            // amortized constant cost per launch.
+            if(auto const limit = m_defaults.executionHistoryLimit; limit && m_executionHistory.size() / 2u >= *limit)
+                m_executionHistory.erase(
+                    m_executionHistory.begin(),
+                    m_executionHistory.end() - static_cast<std::ptrdiff_t>(*limit));
+            auto const executionIndex = m_launchCount++;
             m_executionHistory.push_back(
                 ExecutedConfiguration{
                     .executionIndex = executionIndex,
@@ -2748,6 +2719,11 @@ namespace alpakaTune
                 return id < m_tuner.m_candidateCount && !m_tuner.m_rejected.at(id) && m_tuner.candidateUsable(id);
             }
 
+            [[nodiscard]] auto candidatePermitted(std::size_t id) const -> bool override
+            {
+                return candidateValid(id) && m_tuner.candidateAccepted(m_tuner.indicesFor(id));
+            }
+
             [[nodiscard]] auto candidateObservation(std::size_t id) const -> std::optional<RuntimeObservation> override
             {
                 return m_tuner.runtimeForCandidate(id);
@@ -2817,8 +2793,6 @@ namespace alpakaTune
                 = std::chrono::duration<double>{std::chrono::system_clock::now().time_since_epoch()}.count();
             m_effectiveRandomSeed = detail::contextSeed(m_baseRandomSeed, m_fingerprint);
             m_random.seed(m_effectiveRandomSeed);
-            if(m_defaults.strategy == StrategyKind::learnedHybrid)
-                m_learnedModelDigest = detail::fileFingerprint(m_defaults.learnedModelFile);
             m_histories.assign(m_candidateCount, detail::RuntimeHistory{runtimeHistoryOptions()});
             m_scheduled.assign(m_candidateCount, false);
             m_rejected.assign(m_candidateCount, false);
@@ -2836,7 +2810,7 @@ namespace alpakaTune
                && (m_defaults.exploration == ExplorationPolicy::online
                    || m_defaults.selection == SelectionPolicy::adaptive))
                 prepareOnlineRunWithLoadedHistory();
-            m_loadedFromCache = loaded || m_loadedLearnedAdapterState.has_value();
+            m_loadedFromCache = loaded || m_loadedStrategyState.has_value();
             if(m_defaults.exploration == ExplorationPolicy::offline)
             {
                 validateKnownCandidates();
@@ -2851,40 +2825,24 @@ namespace alpakaTune
             }
             if(m_space.size() == 0u && m_space.canExpand())
                 expandSpace();
-            if(m_defaults.strategy == StrategyKind::learnedHybrid)
-            {
-                auto const context = learnedModelContext();
-                auto const options = LearnedHybridOptions{
-                    .candidatePoolSize = m_defaults.learnedCandidatePoolSize,
-                    .candidateBatchSize = m_defaults.learnedCandidateBatchSize};
-                m_strategy = makeParameterStrategy(
-                    m_defaults.strategy,
-                    m_effectiveRandomSeed,
-                    &context,
-                    m_defaults.learnedModelFile,
-                    options);
-                if(m_loadedLearnedAdapterState || m_loadedCompleteLearnedAdapterState)
-                {
-                    if(auto* learned = dynamic_cast<LearnedHybridStrategy*>(m_strategy.get()))
-                    {
-                        auto restored = false;
-                        if(m_loadedLearnedAdapterState)
-                            restored = learned->restoreResidualAdapterState(std::move(*m_loadedLearnedAdapterState));
-                        if(!restored && m_loadedCompleteLearnedAdapterState)
-                            static_cast<void>(
-                                learned->restoreResidualAdapterState(std::move(*m_loadedCompleteLearnedAdapterState)));
-                    }
-                    m_loadedLearnedAdapterState.reset();
-                    m_loadedCompleteLearnedAdapterState.reset();
-                }
-            }
-            else
-            {
-                m_strategy = makeParameterStrategy(m_defaults.strategy, m_effectiveRandomSeed);
-            }
+            auto const selectedStrategy = m_defaults.selectedStrategyName();
+            m_strategy = m_defaults.strategy == StrategyKind::custom
+                             ? m_defaults.customStrategy->make(tuningProblem(), m_effectiveRandomSeed)
+                             : makeParameterStrategy(m_defaults.strategy, m_effectiveRandomSeed);
+            if(!m_strategy)
+                throw std::invalid_argument{
+                    "The factory of strategy '" + selectedStrategy + "' returned no strategy."};
             if(m_space.usesCandidateCatalog() && !m_strategy->supportsCandidateCatalog())
-                throw std::invalid_argument{"This custom strategy does not support "
-                                            "generated candidate catalogs."};
+                throw std::invalid_argument{
+                    "Strategy '" + selectedStrategy
+                    + "' cannot search a generated candidate catalog; it must override supportsCandidateCatalog() "
+                      "and recommendCandidate()."};
+            // The compact history is offered first; the complete history is the fallback.
+            if(m_loadedStrategyState && !m_strategy->restoreState(*m_loadedStrategyState)
+               && m_loadedCompleteStrategyState)
+                static_cast<void>(m_strategy->restoreState(*m_loadedCompleteStrategyState));
+            m_loadedStrategyState.reset();
+            m_loadedCompleteStrategyState.reset();
             if(m_defaults.queue && !m_defaults.queue->disable)
             {
                 m_queue = std::make_unique<detail::CandidateQueue>(
@@ -3925,8 +3883,8 @@ namespace alpakaTune
         }
 
         template<typename T_LaunchSpec, typename T_Bundle>
-        [[nodiscard]] auto makeFingerprint(T_LaunchSpec const& launchSpec, T_Bundle const& prototype) const
-            -> std::string
+        [[nodiscard]] auto makeFingerprint([[maybe_unused]] T_LaunchSpec const& launchSpec, T_Bundle const& prototype)
+            const -> std::string
         {
             using BundleType = std::remove_cvref_t<T_Bundle>;
             std::ostringstream identity;
@@ -3994,8 +3952,12 @@ namespace alpakaTune
             identity << ';';
         }
 
-        /** Stable workload key excluding strategy, seed, budgets, and device. */
-        [[nodiscard]] auto modelWorkloadId() const -> std::string
+        /** Stable workload key excluding strategy, seed, budgets, and device.
+         *
+         * Only the hash is exposed. The spelling of the hashed text is frozen so
+         * that the key of an existing history stays valid.
+         */
+        [[nodiscard]] auto workloadId() const -> std::string
         {
             std::ostringstream identity;
             identity << "model-feature-schema=" << (m_space.usesCandidateCatalog() ? 2u : 1u) << '\n';
@@ -4277,8 +4239,7 @@ namespace alpakaTune
                             record.at("measurement_count").get<std::size_t>());
                     }
                 }
-                if(auto const adapter = cache.find("adapter"); adapter != cache.end() && adapter->is_object())
-                    m_loadedLearnedAdapterState = parsedLearnedAdapter(*adapter, true);
+                m_loadedStrategyState = parsedStrategyState(cache);
             }
             catch(std::exception const&)
             {
@@ -4449,7 +4410,8 @@ namespace alpakaTune
             m_bestRetiredRuntime = m_histories.at(*best).statistics().estimate();
             m_executionCount = storedExecutionCount;
             m_startedAtUnixSeconds = cache.value("started_at_unix_seconds", 0.0);
-            loadCompleteLearnedAdapter(cache);
+            if(auto state = parsedStrategyState(cache))
+                (m_loadedStrategyState ? m_loadedCompleteStrategyState : m_loadedStrategyState) = std::move(state);
             if(m_defaults.exploration == ExplorationPolicy::offline)
             {
                 m_terminal = true;
@@ -4554,14 +4516,13 @@ namespace alpakaTune
         void stageCache(std::size_t candidate, bool schedulingChanged)
         {
 #if ALPAKA_TUNE_HAS_JSON
-            auto learning = std::optional<nlohmann::json>{};
-            if(m_defaults.strategy == StrategyKind::learnedHybrid
-               && (schedulingChanged || !m_stagedCompleteHistory || !m_stagedHistory))
-                learning = serializedLearningStatus();
+            auto strategyState = std::optional<nlohmann::json>{};
+            if(schedulingChanged || !m_stagedCompleteHistory || !m_stagedHistory)
+                strategyState = serializedStrategyState();
             if(!m_stagedCompleteHistory
                || m_stagedCompleteHistory->value("candidate_count", std::size_t{}) != m_candidateCount)
             {
-                m_stagedCompleteHistory = std::make_shared<nlohmann::json>(serializedCache(learning));
+                m_stagedCompleteHistory = std::make_shared<nlohmann::json>(serializedCache(strategyState));
             }
             else
             {
@@ -4584,8 +4545,8 @@ namespace alpakaTune
                 }
                 if(schedulingChanged)
                     cache["rejected_candidates"] = m_rejected;
-                if(m_defaults.strategy == StrategyKind::learnedHybrid && schedulingChanged && learning)
-                    cache["learning"] = *learning;
+                if(schedulingChanged)
+                    storeStrategyState(cache, strategyState);
                 cache["admission"] = serializedAdmissionStatus();
                 while(cache["best_improvements"].size() < m_bestImprovements.size())
                     cache["best_improvements"].push_back(
@@ -4593,7 +4554,7 @@ namespace alpakaTune
             }
             updateCandidateSpaceCache(*m_stagedCompleteHistory);
             m_completeHistory->stageCache(completeHistorySchemaVersion, m_fingerprint, m_stagedCompleteHistory);
-            stageHistoryCache(candidate, schedulingChanged, learning);
+            stageHistoryCache(candidate, schedulingChanged, strategyState);
 #endif
         }
 
@@ -4792,148 +4753,64 @@ namespace alpakaTune
             return candidate;
         }
 
-        [[nodiscard]] auto serializedLearnedModelContext() const -> nlohmann::json
+        [[nodiscard]] auto serializedTuningProblem() const -> nlohmann::json
         {
-            auto const descriptor = learnedModelContext();
+            auto const problem = tuningProblem();
             auto result = nlohmann::json{
-                {"feature_schema_version", descriptor.schemaVersion},
-                {"workload_id", modelWorkloadId()},
-                {"device_class", descriptor.deviceClass == LearnedDeviceClass::gpu ? "gpu" : "cpu"},
-                {"context_features", nlohmann::json::object()},
+                {"workload_id", problem.workloadId},
+                {"device",
+                 {{"name", problem.device.name},
+                  {"multiprocessor_count", problem.device.multiProcessorCount},
+                  {"warp_size", problem.device.warpSize},
+                  {"max_threads_per_block", problem.device.maxThreadsPerBlock},
+                  {"max_blocks_per_grid", problem.device.maxBlocksPerGrid},
+                  {"global_memory_bytes", problem.device.globalMemCapacityBytes},
+                  {"shared_memory_per_block_bytes", problem.device.sharedMemPerBlockBytes}}},
                 {"dimensions", nlohmann::json::array()},
             };
-            for(auto const& feature : descriptor.contextFeatures)
-                result["context_features"][feature.name] = feature.value;
-            for(auto const& dimension : descriptor.dimensions)
-            {
-                auto const kind = [&]() -> std::string_view
-                {
-                    switch(dimension.kind)
-                    {
-                    case LearnedDimensionKind::runtime:
-                        return "runtime";
-                    case LearnedDimensionKind::compileTime:
-                        return "compile_time";
-                    case LearnedDimensionKind::launch:
-                        return "launch";
-                    case LearnedDimensionKind::categorical:
-                        return "categorical";
-                    }
-                    return "categorical";
-                }();
+            for(auto const& dimension : problem.dimensions)
                 result["dimensions"].push_back(
                     {{"name", dimension.name},
-                     {"kind", kind},
+                     {"kind", tuningDimensionKindName(dimension.kind)},
                      {"cardinality", dimension.cardinality},
                      {"component_index", dimension.componentIndex},
                      {"vector_arity", dimension.vectorArity},
                      {"concrete_values", dimension.concreteValues}});
-            }
             return result;
         }
 
-        [[nodiscard]] auto parsedLearnedAdapter(nlohmann::json const& serialized, bool compact) const
-            -> std::optional<LearnedResidualAdapterState>
+        /** State that a strategy of the configured name saved in @p cache, if any. */
+        [[nodiscard]] auto parsedStrategyState(nlohmann::json const& cache) const -> std::optional<std::string>
         {
-            if(m_defaults.strategy != StrategyKind::learnedHybrid)
+            auto const stored = cache.find("strategy_state");
+            if(stored == cache.end() || !stored->is_object()
+               || stored->value("strategy", std::string{}) != m_defaults.selectedStrategyName())
                 return std::nullopt;
-            try
-            {
-                auto const& learning = compact ? serialized : serialized.at("learning");
-                if(learning.value("model_digest", std::string{}) != m_learnedModelDigest)
-                    return std::nullopt;
-                auto const& adapter = compact ? learning : learning.at("residual_adapter");
-                if(adapter.value("state_version", 0) != 1)
-                    return std::nullopt;
-                auto state = LearnedResidualAdapterState{
-                    .coefficients = adapter.at("coefficients").get<std::vector<double>>(),
-                    .observationsSinceUpdate = adapter.value("observations_since_update", std::size_t{}),
-                    .updateCount = adapter.value("update_count", std::size_t{})};
-                for(auto const& observation : adapter.at("observations"))
-                    state.observations.push_back(
-                        {.rawIndex = observation.at("raw_candidate_index").get<std::size_t>(),
-                         .features = observation.at("features").get<std::vector<float>>(),
-                         .residual = observation.at("residual").get<double>()});
-                return state;
-            }
-            catch(std::exception const&)
-            {
+            auto const state = stored->find("state");
+            if(state == stored->end() || !state->is_string() || state->get_ref<std::string const&>().empty())
                 return std::nullopt;
-            }
+            return state->get<std::string>();
         }
 
-        void loadCompleteLearnedAdapter(nlohmann::json const& cache)
+        /** Current strategy state; offline replay keeps the loaded state so that
+         * rewriting the history does not lose it. */
+        [[nodiscard]] auto serializedStrategyState() const -> std::optional<nlohmann::json>
         {
-            auto state = parsedLearnedAdapter(cache, false);
-            if(!state)
-                return;
-            if(m_loadedLearnedAdapterState)
-                m_loadedCompleteLearnedAdapterState = std::move(state);
+            auto state = m_strategy                      ? m_strategy->saveState()
+                         : m_loadedStrategyState         ? *m_loadedStrategyState
+                         : m_loadedCompleteStrategyState ? *m_loadedCompleteStrategyState
+                                                         : std::string{};
+            if(state.empty())
+                return std::nullopt;
+            return nlohmann::json{{"strategy", m_defaults.selectedStrategyName()}, {"state", std::move(state)}};
+        }
+
+        static void storeStrategyState(nlohmann::json& cache, std::optional<nlohmann::json> const& strategyState)
+        {
+            if(strategyState)
+                cache["strategy_state"] = *strategyState;
             else
-                m_loadedLearnedAdapterState = std::move(state);
-        }
-
-        [[nodiscard]] auto serializedLearningStatus() const -> nlohmann::json
-        {
-            auto result = nlohmann::json{
-                {"requested_strategy", std::string{strategyName(m_defaults.strategy)}},
-                {"model_file", m_defaults.learnedModelFile.string()},
-                {"model_digest", m_learnedModelDigest},
-                {"fallback_strategy", std::string{strategyName(m_defaults.learnedFallback)}}};
-            auto const* learned = dynamic_cast<LearnedHybridStrategy const*>(m_strategy.get());
-            auto const* stored = m_loadedLearnedAdapterState           ? &*m_loadedLearnedAdapterState
-                                 : m_loadedCompleteLearnedAdapterState ? &*m_loadedCompleteLearnedAdapterState
-                                                                       : nullptr;
-            if(learned == nullptr && stored == nullptr)
-                return result;
-            if(learned != nullptr)
-            {
-                result["status"] = learnedHybridStatusName(learned->status());
-                result["artifact_load_status"] = learnedModelLoadStatusName(learned->artifactLoadStatus());
-                result["status_message"] = learned->statusMessage();
-                result["initialization_seconds"] = learned->initializationSeconds();
-                result["cached_candidate_count"] = learned->cachedCandidateCount();
-                result["candidate_pool_capacity"] = learned->candidatePoolCapacity();
-                result["candidate_batch_size"] = learned->candidateBatchSize();
-                result["peak_cached_candidate_count"] = learned->peakCachedCandidateCount();
-                result["scored_candidate_count"] = learned->scoredCandidateCount();
-                result["pool_refill_count"] = learned->poolRefillCount();
-                result["candidate_stream_exhausted"] = learned->candidateStreamExhausted();
-                result["incorporated_observation_count"] = learned->incorporatedObservationCount();
-                result["adapter_update_count"] = learned->adapterUpdateCount();
-            }
-            else
-            {
-                result["status"] = "known_reuse";
-                result["adapter_update_count"] = stored->updateCount;
-            }
-            auto const state = learned != nullptr ? learned->residualAdapterState() : *stored;
-            auto adapter = nlohmann::json{
-                {"state_version", 1},
-                {"coefficients", state.coefficients},
-                {"observations_since_update", state.observationsSinceUpdate},
-                {"update_count", state.updateCount},
-                {"observations", nlohmann::json::array()}};
-            for(auto const& observation : state.observations)
-                adapter["observations"].push_back(
-                    {{"raw_candidate_index", observation.rawIndex},
-                     {"features", observation.features},
-                     {"residual", observation.residual}});
-            result["residual_adapter"] = std::move(adapter);
-            return result;
-        }
-
-        [[nodiscard]] auto serializedCompactAdapter(nlohmann::json const& learning) const
-            -> std::optional<nlohmann::json>
-        {
-            if(m_defaults.strategy != StrategyKind::learnedHybrid)
-                return std::nullopt;
-            auto const status = learning.value("status", std::string{});
-            if((status != "active" && status != "known_reuse") || !learning.contains("residual_adapter"))
-                return std::nullopt;
-            auto adapter = learning.at("residual_adapter");
-            adapter["model_digest"] = learning.at("model_digest");
-            return adapter;
+                cache.erase("strategy_state");
         }
 
         [[nodiscard]] auto serializedAdmissionStatus() const -> nlohmann::json
@@ -4957,7 +4834,7 @@ namespace alpakaTune
             return detail::contextSeed(m_effectiveRandomSeed, m_fingerprint);
         }
 
-        [[nodiscard]] auto serializedHistoryCache(std::optional<nlohmann::json> const& learning) const
+        [[nodiscard]] auto serializedHistoryCache(std::optional<nlohmann::json> const& strategyState) const
             -> nlohmann::json
         {
             auto cache = nlohmann::json{
@@ -4980,19 +4857,17 @@ namespace alpakaTune
             }
             if(m_space.usesCandidateCatalog())
                 cache["candidate_space"] = serializedCandidateSpace();
-            if(learning)
-                if(auto adapter = serializedCompactAdapter(*learning))
-                    cache["adapter"] = std::move(*adapter);
+            storeStrategyState(cache, strategyState);
             return cache;
         }
 
         void stageHistoryCache(
             std::size_t candidate,
             bool schedulingChanged,
-            std::optional<nlohmann::json> const& learning)
+            std::optional<nlohmann::json> const& strategyState)
         {
             if(!m_stagedHistory)
-                m_stagedHistory = std::make_shared<nlohmann::json>(serializedHistoryCache(learning));
+                m_stagedHistory = std::make_shared<nlohmann::json>(serializedHistoryCache(strategyState));
             else
             {
                 auto& cache = *m_stagedHistory;
@@ -5003,25 +4878,13 @@ namespace alpakaTune
                        {"median_metric_value", statistics.estimate()},
                        {"measurement_count", statistics.sampleCount}};
                 if(schedulingChanged)
-                {
-                    if(learning)
-                    {
-                        if(auto adapter = serializedCompactAdapter(*learning))
-                            cache["adapter"] = std::move(*adapter);
-                        else
-                            cache.erase("adapter");
-                    }
-                    else
-                    {
-                        cache.erase("adapter");
-                    }
-                }
+                    storeStrategyState(cache, strategyState);
             }
             updateCandidateSpaceCache(*m_stagedHistory);
             m_history->stageCache(m_fingerprint, m_stagedHistory);
         }
 
-        [[nodiscard]] auto serializedCache(std::optional<nlohmann::json> const& learning) const -> nlohmann::json
+        [[nodiscard]] auto serializedCache(std::optional<nlohmann::json> const& strategyState) const -> nlohmann::json
         {
             nlohmann::json cache;
             cache["fingerprint"] = m_fingerprint;
@@ -5049,8 +4912,8 @@ namespace alpakaTune
                    {"metric", {{"kind", tuningMetricKindName(metricKind())}, {"name", m_metricName}}},
                    {"exploration", std::string{explorationPolicyName(m_defaults.exploration)}},
                    {"selection", std::string{selectionPolicyName(m_defaults.selection)}},
-                   {"strategy", std::string{strategyName(m_defaults.strategy)}},
-                   {"model_context", serializedLearnedModelContext()}};
+                   {"strategy", m_defaults.selectedStrategyName()},
+                   {"problem", serializedTuningProblem()}};
             cache["exploration_complete"] = m_explorationComplete;
             cache["policy"]
                 = {{"adaptive_probe_interval", m_defaults.adaptiveProbeInterval},
@@ -5086,8 +4949,7 @@ namespace alpakaTune
                 cache["policy"]["horizon_offset_with_active_history"] = m_defaults.horizonOffsetWithActiveHistory;
             }
             cache["admission"] = serializedAdmissionStatus();
-            if(learning)
-                cache["learning"] = *learning;
+            storeStrategyState(cache, strategyState);
             if(m_defaults.exploration == ExplorationPolicy::online)
             {
                 if(m_defaults.maximumExecutions)
@@ -5131,16 +4993,14 @@ namespace alpakaTune
         void writeCache()
         {
 #if ALPAKA_TUNE_HAS_JSON
-            auto learning = std::optional<nlohmann::json>{};
-            if(m_defaults.strategy == StrategyKind::learnedHybrid)
-                learning = serializedLearningStatus();
+            auto const strategyState = serializedStrategyState();
             if(!m_stagedCompleteHistory)
                 m_stagedCompleteHistory = std::make_shared<nlohmann::json>();
-            *m_stagedCompleteHistory = serializedCache(learning);
+            *m_stagedCompleteHistory = serializedCache(strategyState);
             m_completeHistory->stageCache(completeHistorySchemaVersion, m_fingerprint, m_stagedCompleteHistory);
             if(!m_stagedHistory)
                 m_stagedHistory = std::make_shared<nlohmann::json>();
-            *m_stagedHistory = serializedHistoryCache(learning);
+            *m_stagedHistory = serializedHistoryCache(strategyState);
             updateCandidateSpaceCache(*m_stagedHistory);
             m_history->stageCache(m_fingerprint, m_stagedHistory);
 #endif
@@ -5204,8 +5064,8 @@ namespace alpakaTune
         std::mt19937_64 m_random;
         std::uniform_real_distribution<double> m_admissionDistribution{0.0, 1.0};
         std::unique_ptr<ParameterStrategy> m_strategy;
-        std::optional<LearnedResidualAdapterState> m_loadedLearnedAdapterState;
-        std::optional<LearnedResidualAdapterState> m_loadedCompleteLearnedAdapterState;
+        std::optional<std::string> m_loadedStrategyState;
+        std::optional<std::string> m_loadedCompleteStrategyState;
         std::unique_ptr<detail::CandidateQueue> m_queue;
         std::vector<bool> m_scheduled;
         std::vector<bool> m_rejected;
@@ -5238,6 +5098,7 @@ namespace alpakaTune
         double m_startedAtUnixSeconds{};
         std::vector<detail::RuntimeHistory> m_histories;
         std::vector<ExecutedConfiguration> m_executionHistory;
+        std::size_t m_launchCount{};
         std::optional<PendingMetric> m_pendingMetric;
         std::vector<CompileVariantFunctor> m_compileVariants;
         std::vector<std::function<bool(Tuner const&, void const*, void const*, CandidateIndices const&)>>
@@ -5245,7 +5106,6 @@ namespace alpakaTune
         std::unordered_map<std::string, std::size_t> m_compileVariantIndices;
         std::string m_compileVariantSignature;
         std::string m_fingerprint;
-        std::string m_learnedModelDigest{"unavailable"};
         std::string m_kernelName;
         std::string m_launchSpecification;
         std::size_t m_bestCandidate{std::numeric_limits<std::size_t>::max()};

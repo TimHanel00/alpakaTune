@@ -1,9 +1,11 @@
 // Copyright 2026 Tim Hanel
 // SPDX-License-Identifier: MPL-2.0
 
+#include "BackendSelection.hpp"
+
 #include <alpaka/alpaka.hpp>
 
-#include <tuning.hpp>
+#include <alpakaTune/alpakaTune.hpp>
 
 #include <array>
 #include <cmath>
@@ -94,7 +96,7 @@ namespace
         }
 
         auto const winner = tuner.bestCandidateIndex();
-        std::cout << "fastest valid term count: " << candidateTerms.at(winner) << " after " << tuner.history().size()
+        std::cout << "fastest valid term count: " << candidateTerms.at(winner) << " after " << tuner.launchCount()
                   << " launches\n";
         return EXIT_SUCCESS;
     }
@@ -103,12 +105,12 @@ namespace
 
 auto main(int argc, char** argv) -> int
 {
-    if(!alpakaTune::consumeBackendOptions(argc, argv))
+    if(!alpakaTune::example::consumeBackendOptions(argc, argv))
         return EXIT_FAILURE;
     return alpaka::onHost::executeForEach(
         [](alpaka::concepts::BackendSpec auto const& backend)
         {
-            if(!alpakaTune::backendSelected(backend))
+            if(!alpakaTune::example::backendSelected(backend))
                 return EXIT_SUCCESS;
             return run(backend);
         },

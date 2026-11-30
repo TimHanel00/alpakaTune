@@ -14,10 +14,12 @@
 #    include "writeImage.hpp"
 #endif
 
+#include "BackendSelection.hpp"
+
 #include <alpaka/alpaka.hpp>
 
+#include <alpakaTune/alpakaTune.hpp>
 #include <getopt.h>
-#include <tuning.hpp>
 
 #include <algorithm>
 #include <cassert>
@@ -349,7 +351,7 @@ namespace alpaka::example::heatEquation
 
 auto main(int argc, char* argv[]) -> int
 {
-    if(!alpakaTune::consumeBackendOptions(argc, argv))
+    if(!alpakaTune::example::consumeBackendOptions(argc, argv))
         return EXIT_FAILURE;
     if(!alpakaTune::example::consumeObjectiveOptions(argc, argv, "l2-misses"))
         return EXIT_FAILURE;
@@ -481,7 +483,7 @@ auto main(int argc, char* argv[]) -> int
     return onHost::executeForEach(
         [=](alpaka::concepts::BackendSpec auto const& backend)
         {
-            if(!alpakaTune::backendSelected(backend))
+            if(!alpakaTune::example::backendSelected(backend))
                 return EXIT_SUCCESS;
             auto selector = onHost::makeDeviceSelector(alpaka::onHost::DeviceSpec{backend});
             if(!selector.isAvailable())

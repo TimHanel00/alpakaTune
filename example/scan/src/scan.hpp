@@ -11,7 +11,7 @@
 
 #include <alpaka/alpaka.hpp>
 
-#include <tuning.hpp>
+#include <alpakaTune/alpakaTune.hpp>
 
 #include <cstddef> // std::size_t
 #include <tuple> // std::tuple

@@ -89,9 +89,6 @@ class VisualizeTest(unittest.TestCase):
             self.assertIn('data-plot="vectorAdd.png"', dashboard)
             self.assertIn('data-view="candidates"', dashboard)
             self.assertIn('data-view="best"', dashboard)
-            self.assertEqual(
-                visualize.STRATEGY_LABELS["learned_hybrid"], "Learned hybrid"
-            )
 
     def test_loads_mean_reported_cuda_baseline(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

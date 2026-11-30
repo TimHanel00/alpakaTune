@@ -1,7 +1,8 @@
 // Copyright 2026 Tim Hanel
 // SPDX-License-Identifier: MPL-2.0
 
-#include <alpakaTune/BackendSelection.hpp>
+#include "example/BackendSelection.hpp"
+
 #include <example/matmul/Matmul.hpp>
 #include <example/matmul/NativeCublas.hpp>
 
@@ -441,7 +442,7 @@ int main(int argc, char** argv)
     using namespace alpakaTune::example::matmul;
     try
     {
-        if(!alpakaTune::consumeBackendOptions(argc, argv))
+        if(!alpakaTune::example::consumeBackendOptions(argc, argv))
             return EXIT_FAILURE;
         auto const options = parseOptions(argc, argv);
         auto csv = std::ofstream{};
@@ -458,7 +459,7 @@ int main(int argc, char** argv)
         alpaka::onHost::executeForEach(
             [&](alpaka::concepts::BackendSpec auto spec)
             {
-                if(alpakaTune::backendSelected(spec)
+                if(alpakaTune::example::backendSelected(spec)
                    && alpaka::onHost::makeDeviceSelector(alpaka::onHost::DeviceSpec{spec}).isAvailable())
                 {
                     run(spec, options, options.csv ? &csv : nullptr);

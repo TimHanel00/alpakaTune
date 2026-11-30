@@ -88,6 +88,53 @@ The [documentation](https://alpaka3-tuner.readthedocs.io/en/latest/)
 covers launch tuning, saved history, and custom objectives;
 [examples](example/README.md) show larger applications.
 
+## Requirements
+
+- A C++20 compiler and CMake 3.25 or newer.
+- [alpaka](https://github.com/alpaka-group/alpaka) 3.0.0. CMake fetches it unless your project already provides
+  the `alpaka::alpaka` target.
+- [yaml-cpp](https://github.com/jbeder/yaml-cpp) 0.8.0 for the configuration file and
+  [nlohmann/json](https://github.com/nlohmann/json) 3.12.0 for saved histories. Both are fetched when no target
+  exists; `-DalpakaTune_ENABLE_PERSISTENCE=OFF` drops the JSON dependency together with saved histories.
+
+alpakaTune itself consists of headers only; yaml-cpp is a compiled library that CMake builds and links for you.
+
+Continuous integration builds and tests alpakaTune with GCC 12 to 15, Clang 17 to 21 and Intel oneAPI 2025.1 to
+2025.3 (SYCL on the CPU), with the serial, OpenMP and TBB executors. The CUDA (12.5 to 13.0) and HIP
+(ROCm 6.2 to 7.1) backends are compiled there, but not executed, because the runners have no GPU.
+
+## Use it in your project
+
+```cmake
+include(FetchContent)
+FetchContent_Declare(
+  alpakaTune
+  GIT_REPOSITORY https://github.com/alpaka-group/alpakaTune.git
+  GIT_TAG 0.1.0)
+FetchContent_MakeAvailable(alpakaTune)
+
+add_executable(my_app main.cpp)
+target_link_libraries(my_app PRIVATE alpakaTune::alpakaTune)
+alpaka_finalize(my_app)
+```
+
+`find_package(alpakaTune CONFIG REQUIRED)` works the same way with an installed package; see
+[getting started](https://alpaka3-tuner.readthedocs.io/en/latest/getting_started.html).
+
+## Contributing and support
+
+Report bugs and ask questions in the [issue tracker](https://github.com/alpaka-group/alpakaTune/issues).
+[CONTRIBUTING.md](CONTRIBUTING.md) describes how to build, test and format a change.
+
+alpakaTune is at version 0.1.0: the interface may still change between minor versions, and
+[CHANGELOG.md](CHANGELOG.md) lists every such change. The counter-based metrics of the optional alpakaMetrics
+integration are experimental.
+
+## License
+
+alpakaTune is licensed under the [Mozilla Public License 2.0](LICENSE). Some example programs under `example/` are
+adapted from alpaka and keep their original ISC or Apache-2.0 license headers.
+
 ## Citation
 
 If you use alpakaTune in research, please cite it using the metadata and publication references in

@@ -217,19 +217,17 @@ auto main() -> int
     if(alpakaTune::strategyFromName("exhaustive") != alpakaTune::StrategyKind::exhaustive
        || alpakaTune::strategyFromName("random") != alpakaTune::StrategyKind::random
        || alpakaTune::strategyFromName("simulated_annealing") != alpakaTune::StrategyKind::simulatedAnnealing
-       || alpakaTune::strategyFromName("bayesian_optimization") != alpakaTune::StrategyKind::bayesianOptimization
-       || alpakaTune::strategyFromName("learned_hybrid") != alpakaTune::StrategyKind::learnedHybrid)
+       || alpakaTune::strategyFromName("bayesian_optimization") != alpakaTune::StrategyKind::bayesianOptimization)
         return EXIT_FAILURE;
 
     auto const configurationDirectory = std::filesystem::temp_directory_path() / "alpakaTune-strategy-yaml-test";
     std::filesystem::remove_all(configurationDirectory);
     std::filesystem::create_directories(configurationDirectory);
-    for(auto const& [name, expected] : std::array<std::pair<char const*, alpakaTune::StrategyKind>, 5u>{
+    for(auto const& [name, expected] : std::array<std::pair<char const*, alpakaTune::StrategyKind>, 4u>{
             {{"exhaustive", alpakaTune::StrategyKind::exhaustive},
              {"random", alpakaTune::StrategyKind::random},
              {"simulated_annealing", alpakaTune::StrategyKind::simulatedAnnealing},
-             {"bayesian_optimization", alpakaTune::StrategyKind::bayesianOptimization},
-             {"learned_hybrid", alpakaTune::StrategyKind::learnedHybrid}}})
+             {"bayesian_optimization", alpakaTune::StrategyKind::bayesianOptimization}}})
     {
         auto const configuration = configurationDirectory / (std::string{name} + ".yaml");
         auto yaml = std::ofstream{configuration};
@@ -241,7 +239,6 @@ auto main() -> int
              << name
              << "\n"
                 "  random_seed: 0\n"
-                "  warmup_runs: 0\n"
                 "  runs_per_candidate: 1\n"
                 "  minimum_runs_per_candidate: 1\n"
                 "  ci_check_interval: 2\n"
@@ -251,8 +248,6 @@ auto main() -> int
                 "  mann_whitney_early_stop: false\n"
                 "  mann_whitney_min_samples: 8\n"
                 "  mann_whitney_alpha: 0.1\n"
-                "  noise_cancellation_window: 1\n"
-                "  max_consecutive_runs: 1\n"
                 "  maximum_executions: 100000\n"
                 "  maximum_retired_configurations: 90000\n"
                 "history:\n"
@@ -281,10 +276,7 @@ auto main() -> int
                   "  exploration: online\n"
                   "  selection: adaptive\n"
                   "  strategy: random\n"
-                  "  warmup_runs: 0\n"
                   "  runs_per_candidate: 1\n"
-                  "  noise_cancellation_window: 1\n"
-                  "  max_consecutive_runs: 1\n"
                   "  horizon: 100\n";
     memoryYaml.close();
     auto const memoryDefaults = alpakaTune::TunerConfig::fromYaml(memoryConfiguration);
@@ -300,10 +292,7 @@ auto main() -> int
                         "  exploration: online\n"
                         "  selection: adaptive\n"
                         "  strategy: random\n"
-                        "  warmup_runs: 0\n"
                         "  runs_per_candidate: 1\n"
-                        "  noise_cancellation_window: 1\n"
-                        "  max_consecutive_runs: 1\n"
                         "  horizon: 100\n"
                         "history:\n"
                         "  read: false\n"
@@ -326,10 +315,7 @@ auto main() -> int
                   "  selection: fixed\n"
                   "  replay_fast_path: true\n"
                   "  strategy: random\n"
-                  "  warmup_runs: 0\n"
                   "  runs_per_candidate: 1\n"
-                  "  noise_cancellation_window: 1\n"
-                  "  max_consecutive_runs: 1\n"
                   "history:\n"
                   "  file: read-only-history.json\n"
                   "  read: true\n"
@@ -354,10 +340,7 @@ auto main() -> int
                      "  exploration: online\n"
                      "  selection: fixed\n"
                      "  strategy: random\n"
-                     "  warmup_runs: 0\n"
                      "  runs_per_candidate: 1\n"
-                     "  noise_cancellation_window: 1\n"
-                     "  max_consecutive_runs: 1\n"
                      "  maximum_executions: 100\n"
                      "complete_history:\n"
                      "  file: fresh-complete-history.json\n"
@@ -367,33 +350,6 @@ auto main() -> int
     auto const writeOnlyDefaults = alpakaTune::TunerConfig::fromYaml(writeOnlyConfiguration);
     if(writeOnlyDefaults.completeHistory.file != "fresh-complete-history.json"
        || writeOnlyDefaults.completeHistory.read || !writeOnlyDefaults.completeHistory.write)
-        return EXIT_FAILURE;
-
-    auto const learnedConfiguration = configurationDirectory / "learned-v3.yaml";
-    auto learnedYaml = std::ofstream{learnedConfiguration};
-    learnedYaml << "schema_version: 4\n"
-                   "tuning:\n"
-                   "  exploration: online\n"
-                   "  selection: fixed\n"
-                   "  strategy: learned_hybrid\n"
-                   "  warmup_runs: 0\n"
-                   "  runs_per_candidate: 1\n"
-                   "  noise_cancellation_window: 1\n"
-                   "  max_consecutive_runs: 1\n"
-                   "  maximum_executions: 100000\n"
-                   "history:\n"
-                   "  file: learned-history.json\n"
-                   "learning:\n"
-                   "  model: alternate.atml\n"
-                   "  fallback: random\n"
-                   "  candidate_pool_size: 64\n"
-                   "  candidate_batch_size: 16\n";
-    learnedYaml.close();
-    auto const learnedDefaults = alpakaTune::TunerConfig::fromYaml(learnedConfiguration);
-    if(learnedDefaults.strategy != alpakaTune::StrategyKind::learnedHybrid
-       || learnedDefaults.learnedModelFile != "alternate.atml"
-       || learnedDefaults.learnedFallback != alpakaTune::StrategyKind::random
-       || learnedDefaults.learnedCandidatePoolSize != 64u || learnedDefaults.learnedCandidateBatchSize != 16u)
         return EXIT_FAILURE;
 
     auto const adaptiveConfiguration = configurationDirectory / "adaptive-v3.yaml";
@@ -439,10 +395,7 @@ auto main() -> int
                               "  selection: adaptive\n"
                               "  strategy: random\n"
                               "  random_seed: nondeterministic\n"
-                              "  warmup_runs: 0\n"
-                              "  runs_per_candidate: 1\n"
-                              "  noise_cancellation_window: 1\n"
-                              "  max_consecutive_runs: 1\n";
+                              "  runs_per_candidate: 1\n";
     continuousAdaptiveYaml.close();
     auto const continuousAdaptiveDefaults = alpakaTune::TunerConfig::fromYaml(continuousAdaptiveConfiguration);
     if(continuousAdaptiveDefaults.selection != alpakaTune::SelectionPolicy::adaptive
@@ -477,10 +430,7 @@ auto main() -> int
                                 "  exploration: online\n"
                                 "  selection: adaptive\n"
                                 "  strategy: random\n"
-                                "  warmup_runs: 0\n"
                                 "  runs_per_candidate: 1\n"
-                                "  noise_cancellation_window: 1\n"
-                                "  max_consecutive_runs: 1\n"
                                 "  horizon_offset_with_active_history: 0.8\n";
     offsetWithoutHorizonYaml.close();
     auto offsetWithoutHorizonRejected = false;
@@ -523,10 +473,7 @@ auto main() -> int
                          "  exploration: online\n"
                          "  selection: adaptive\n"
                          "  strategy: random\n"
-                         "  warmup_runs: 0\n"
                          "  runs_per_candidate: 1\n"
-                         "  noise_cancellation_window: 1\n"
-                         "  max_consecutive_runs: 1\n"
                          "  horizon: 100\n"
                          "  maximum_executions: 100\n";
     mixedAdaptiveYaml.close();
@@ -549,10 +496,7 @@ auto main() -> int
                       "  exploration: online\n"
                       "  selection: fixed\n"
                       "  strategy: random\n"
-                      "  warmup_runs: 0\n"
                       "  runs_per_candidate: 1\n"
-                      "  noise_cancellation_window: 1\n"
-                      "  max_consecutive_runs: 1\n"
                       "  horizon: 100\n"
                       "  maximum_executions: 100\n";
     mixedFixedYaml.close();
@@ -575,10 +519,7 @@ auto main() -> int
                        "  exploration: online\n"
                        "  selection: fixed\n"
                        "  strategy: random\n"
-                       "  warmup_runs: 0\n"
                        "  runs_per_candidate: 1\n"
-                       "  noise_cancellation_window: 1\n"
-                       "  max_consecutive_runs: 1\n"
                        "  maximum_executions: null\n"
                        "  maximum_retired_configurations: 7\n"
                        "complete_history:\n"
@@ -625,10 +566,7 @@ auto main() -> int
                   "  exploration: online\n"
                   "  selection: adaptive\n"
                   "  strategy: random\n"
-                  "  warmup_runs: 0\n"
                   "  runs_per_candidate: 1\n"
-                  "  noise_cancellation_window: 1\n"
-                  "  max_consecutive_runs: 1\n"
                   "  horizon: 100\n"
                   "persistence:\n"
                   "  file: legacy.json\n";

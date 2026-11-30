@@ -38,13 +38,13 @@ See :doc:`execution_modes`.
 YAML is rejected
 ----------------
 
-Use schema 4 and include ``tuning.runs_per_candidate`` even for offline exploration.
-Replace the removed ``tuning.mode`` with ``exploration`` and ``selection``;
-see the migration table in :doc:`configuration`.
+Use ``schema_version: 4`` and include ``tuning.runs_per_candidate`` even for
+offline exploration. Unknown keys are errors; the message names the key and
+its section.
 Online fixed selection requires a completion guard; online adaptive selection
 also accepts completion guards. Offline exploration rejects these guards.
 A horizon requires online/adaptive. ``runs_per_candidate`` must fit in
-``history_window_size`` with fixed selection. ``adaptive_probe_interval``
+``history_window_size`` with online exploration and fixed selection. ``adaptive_probe_interval``
 must be positive. ``replay_fast_path`` requires fixed selection.
 ``queue.max_consecutive_runs`` must exceed ``queue.warmup_runs``.
 The files in :doc:`history_workflows` are complete runnable policies.

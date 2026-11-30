@@ -43,9 +43,9 @@ do not contain them.
 A kernel that traverses its entire problem independently of launch coverage
 can opt into wider geometry with
 ``makeAutomaticLaunchTuning(frameSpec, alpakaTune::fullTraversal)``. Make this
-promise only when the kernel actually handles that geometry. Existing manual
+promise only when the kernel actually handles that geometry. Manual
 ``tuneFrameExtent``, ``tuneNumFrames``, ``tuneNumThreads``, ``tuneNumBlocks`` and
-explicit restrictions continue to work.
+explicit restrictions can be used instead of the automatic launch tuning.
 
 Runtime and compiled parameters
 -------------------------------
@@ -106,10 +106,10 @@ All tuners use one internal candidate-space provider. Manual spaces retain
 the existing Cartesian IDs. Automatic spaces keep an append-only catalog of
 exact domain indices. Adding configurations never changes older IDs or
 measurement associations. Built-in strategies select registered IDs; numeric
-coordinates are model features rather than candidate identities. A custom
-strategy can implement ``supportsCandidateCatalog`` and ``recommendCandidate``
-plus the exact-ID feedback callbacks; its existing normalized API continues
-to serve manual spaces.
+coordinates describe a candidate but do not identify it. A custom
+strategy implements ``supportsCandidateCatalog`` and ``recommendCandidate``
+plus the exact-ID feedback callbacks to search an automatic space; see
+:ref:`custom-strategies`.
 
 The defaults register up to 32 legal candidates. After 16 newly finished
 **distinct** candidates, generation adds up to 16 candidates: approximately
@@ -174,8 +174,8 @@ measurements. Generation settings belong to ``config.space`` in C++, for
 example ``config.space.maximumCandidates = 4096u``. They affect automatic
 spaces; explicit Cartesian candidate lists retain their existing enumeration.
 
-Persistence and learned models
-------------------------------
+Persistence
+-----------
 
 Compact and complete histories store a versioned catalog, its enumeration
 cursor, revision, and random generator state. A context fingerprint describes
@@ -186,11 +186,3 @@ measured subset of the restored catalog, so a changed workload need not trigger
 another generation phase. Compact sampling can reduce that measured subset;
 use enough retained configurations to provide useful alternatives. Manual
 histories keep their existing format.
-
-Automatic spaces use learned feature schema 2 and score registered candidates
-in bounded batches, including candidates added later. Schema 1 artifacts
-continue to work for manual spaces. Using a schema 1 artifact with an
-automatic space reports an explicit incompatible-artifact fallback. Schema 2
-support enables inference with a compatible artifact; it does not claim that
-an existing model was retrained or that automatic tuning beats an offline
-baseline.

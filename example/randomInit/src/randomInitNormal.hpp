@@ -8,7 +8,7 @@
 #include <alpaka/alpaka.hpp>
 #include <alpaka/onHost/executeForEach.hpp>
 
-#include <tuning.hpp>
+#include <alpakaTune/alpakaTune.hpp>
 
 #include <cmath>
 #include <iostream>

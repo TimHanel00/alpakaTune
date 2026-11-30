@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include "BackendSelection.hpp"
 #include "common.hpp"
 #include "scan_executors.hpp"
 
@@ -123,7 +124,7 @@ namespace alpaka::example::scan
 
 auto main(int argc, char* argv[]) -> int
 {
-    if(!alpakaTune::consumeBackendOptions(argc, argv))
+    if(!alpakaTune::example::consumeBackendOptions(argc, argv))
         return EXIT_FAILURE;
     using namespace alpaka;
     using namespace alpaka::example::scan;
@@ -211,7 +212,7 @@ auto main(int argc, char* argv[]) -> int
     auto result = onHost::executeForEach(
         [=](alpaka::concepts::BackendSpec auto const& backend)
         {
-            if(!alpakaTune::backendSelected(backend))
+            if(!alpakaTune::example::backendSelected(backend))
                 return EXIT_SUCCESS;
             auto selector = onHost::makeDeviceSelector(alpaka::onHost::DeviceSpec{backend});
             if(!selector.isAvailable())

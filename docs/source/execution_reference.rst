@@ -12,8 +12,8 @@ and one launch. For policy selection and everyday loops, start with
 This reference explains the detailed admission and restart contract.
 
 This separation applies uniformly to
-exhaustive, random, simulated annealing, Bayesian optimization, learned hybrid,
-and custom strategies.
+exhaustive, random, simulated annealing, Bayesian optimization, and custom
+strategies.
 
 Application lifetime
 --------------------
@@ -36,7 +36,7 @@ One history across runs
 Every candidate owns exactly one rolling timing history. Loading a compatible
 history restores those retained timings in place; there is no separate
 strategy-only copy. During online exploration, strategies see the restored
-estimates, and a compatible learned residual adapter is restored into the new
+estimates, and state that the strategy saved is restored into the new
 strategy instance. Offline reuse uses the same estimates without constructing
 a strategy.
 
@@ -61,13 +61,14 @@ rolling window and replace its oldest timings when
      - First run without readable history
      - Second run with readable history
    * - ``online/fixed``
-     - Builds timings and adapter state, then reaches a terminal guard.
-     - Retains timings and adapter, resets run counts and tunes again to a new
-       terminal guard.
+     - Builds timings and strategy state, then reaches a terminal guard.
+     - Retains timings and strategy state, resets run counts and tunes again
+       to a new terminal guard.
    * - ``online/adaptive``
      - Builds timings and optionally advances a horizon schedule; after
        exploration completes, adapts among measured configurations.
-     - Retains timings and adapter, resets run counts and exploration budgets.
+     - Retains timings and strategy state, resets run counts and exploration
+       budgets.
        If configured, a fresh horizon starts at the active-history offset.
    * - ``offline/fixed``
      - Fails because no measured configuration is available.
@@ -99,8 +100,9 @@ is reached.
 Setting ``tuning.replay_fast_path: true`` (or
 ``TunerConfig::replayFastPath = true``) makes those post-completion launches a
 production fast path. They may use a timing-disabled queue and bypass timing
-events, execution counters, strategy and scheduler work, history mutation, and
-persistence staging. The option does not change the measured learning phase.
+events, execution counters, strategy and scheduler work, timing-history updates,
+and persistence staging. Each launch is still recorded in ``history()``. The
+option does not change the measured exploration phase.
 
 ``maximum_executions`` and ``maximum_retired_configurations`` bound online
 exploration under either selection policy. ``runs_per_candidate`` is the maximum number of new retained
@@ -112,8 +114,8 @@ single retained timing window, including samples loaded at startup.
 When a second fixed run reads a history produced by an earlier terminal run,
 the old winner and completion reason do not enter replay. All candidates become
 eligible for a new measurement lifecycle, the execution guards start from
-zero, and the strategy can use the retained timings and adapter while proposing
-the new schedule. Only a terminal condition reached in the current run starts
+zero, and the strategy can use the retained timings and its restored state
+while proposing the new schedule. Only a terminal condition reached in the current run starts
 winner replay.
 For an automatic space, finishing the registered pool can trigger more
 generation. Exploration ends when generation stops and the pool is resolved,
@@ -151,11 +153,11 @@ saved parameters for easy switching.
 
 Each candidate retains only its newest ``history_window_size`` measurements.
 When another measurement exceeds that capacity, the oldest measurement is
-discarded. Robust estimates and learned residuals are consequently based on
+discarded. Robust estimates are consequently based on
 the current rolling window rather than an indefinitely growing history.
 
 On a second adaptive run, retained timings make candidates revisits from the
-first proposal onward, and the restored adapter supplies learned context.
+first proposal onward.
 Candidate run counts and both execution counters restart at zero. The loaded
 history activates ``horizon_offset_with_active_history`` when a horizon is
 configured but never shortens the new run's configured ``horizon``.
@@ -164,9 +166,9 @@ Without ``horizon``, every legal revisit proposed by the strategy is reopened
 directly after mandatory constraint checks. The tuner does not apply
 the sigmoid revisit gate or relative-score Boltzmann gate; exploration and
 exploitation are entirely strategy-driven. This is often the clearest choice
-for ``learned_hybrid`` because the learned strategy already ranks candidates
-and adapts from runtime observations. Measurement, rolling-history updates,
-and residual-adapter updates continue while exploration remains active.
+for a strategy that already ranks candidates and adapts from runtime
+observations. Measurement and rolling-history updates continue while
+exploration remains active.
 Without a completion limit or search exhaustion, ``completed()`` and
 ``isTuningComplete()`` remain false. Use an application-owned loop bound when
 you want adaptation to continue, including after a finite exploration phase.
@@ -307,12 +309,6 @@ stops and queue execution continues without asking for a substitute. Without
 a queue, a scheduled candidate launches directly. Only an actual policy
 rejection requests an entirely new proposal; the tuner does not mutate it or
 search locally for a nearby substitute.
-
-Learned hybrid commits its selection cycle only when a recommendation starts a
-new queue activation. Active duplicates do not consume selection slots, while
-rejections advance to another candidate within the same phase. Its default
-cycle contains ten predicted-fast activations followed by one
-uncertainty/diversity activation.
 
 During online exploration, strategies can recommend previously measured points. The tuner applies the
 selection policy's revisit rules to those recommendations. Use ``exhaustive``

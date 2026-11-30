@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: ISC
  */
 
+#include "BackendSelection.hpp"
 #include "ExampleHelper.hpp"
 #include "Kernels.hpp"
 #include "alpaka/onHost/FrameSpec.hpp"
@@ -9,7 +10,7 @@
 #include "helpers.hpp"
 #include "particles.hpp"
 
-#include <tuning.hpp>
+#include <alpakaTune/alpakaTune.hpp>
 
 #ifdef PNGWRITER_ENABLED
 #    include "writepng.hpp"
@@ -398,7 +399,7 @@ namespace alpaka::example::nBody
 
 auto main(int argc, char* argv[]) -> int
 {
-    if(!alpakaTune::consumeBackendOptions(argc, argv))
+    if(!alpakaTune::example::consumeBackendOptions(argc, argv))
         return EXIT_FAILURE;
     using namespace alpaka;
     using namespace alpaka::example::nBody;
@@ -524,7 +525,7 @@ auto main(int argc, char* argv[]) -> int
         return onHost::executeForEach(
             [=](alpaka::concepts::BackendSpec auto const& backend)
             {
-                if(!alpakaTune::backendSelected(backend))
+                if(!alpakaTune::example::backendSelected(backend))
                     return EXIT_SUCCESS;
                 auto selector = onHost::makeDeviceSelector(alpaka::onHost::DeviceSpec{backend});
                 if(!selector.isAvailable())
@@ -541,7 +542,7 @@ auto main(int argc, char* argv[]) -> int
         return onHost::executeForEach(
             [=](alpaka::concepts::BackendSpec auto const& backend)
             {
-                if(!alpakaTune::backendSelected(backend))
+                if(!alpakaTune::example::backendSelected(backend))
                     return EXIT_SUCCESS;
                 auto selector = onHost::makeDeviceSelector(alpaka::onHost::DeviceSpec{backend});
                 if(!selector.isAvailable())

@@ -105,7 +105,8 @@ Replay without measurement
 locked, launches bypass timing events, execution-budget updates, strategy work,
 and sample/persistence updates. A timing-disabled queue is then allowed; calls
 may return before the kernel completes. Keep queue dependencies ordered or wait
-before using results. Successful launches remain visible in ``history()``.
+before using results. Successful launches are still counted by
+``launchCount()`` and recorded in ``history()``.
 
 Adaptive timing measurements require a timed queue even with offline exploration.
 Custom objectives retain the ``provideMetric()`` contract. See

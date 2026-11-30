@@ -1,7 +1,7 @@
 ---
 Checks: '-*,readability-identifier-naming,readability-inconsistent-declaration-parameter-name'
 WarningsAsErrors: '*'
-HeaderFilterRegex: '(^|.*/)include/(alpakaTune/.*|tuning\.hpp)$'
+HeaderFilterRegex: '(^|.*/)include/alpakaTune/.*$'
 SystemHeaders: false
 InheritParentConfig: false
 CheckOptions:
