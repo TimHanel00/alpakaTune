@@ -244,7 +244,7 @@ auto main() -> int
        || firstObservation.metricValue != firstObservation.runtimeSeconds || *firstObservation.runtimeSeconds < 0.0
        || firstObservation.runtimeMeasurementSource != alpakaTune::RuntimeMeasurementSource::hostClock
        || firstObservation.candidateIndex >= 3u || firstObservation.configuration.size() != 1u
-       || firstObservation.recommendationSeconds < 0.0 || firstObservation.learnedStatus)
+       || firstObservation.recommendationSeconds < 0.0 || firstObservation.strategyStatus)
         return EXIT_FAILURE;
     auto const shortKernelWarningExpected = *firstObservation.runtimeSeconds < 200.0e-6;
     auto const firstTunerInfo = tuner.info();

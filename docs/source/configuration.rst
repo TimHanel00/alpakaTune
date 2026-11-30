@@ -74,8 +74,7 @@ This is the tutorial's online/fixed collection policy:
 ``schema_version: 4``, a ``tuning`` map, and positive ``runs_per_candidate``
 are required by the YAML loader, **including in adaptive and offline files**.
 Some sampling settings are unused under those policies, but still need valid values.
-Unknown keys and invalid policy combinations are errors. The removed ``mode``
-key and older YAML schemas require migration to the two independent fields.
+Unknown keys and invalid policy combinations are errors.
 
 Settings you are likely to change
 ---------------------------------
@@ -110,7 +109,11 @@ Settings you are likely to change
        see :doc:`automatic_spaces`.
    * - ``history_window_size``
      - Number of newest samples retained per candidate. It must be at least
-       ``runs_per_candidate`` with fixed selection.
+       ``runs_per_candidate`` with online exploration and fixed selection.
+   * - ``execution_history_limit``
+     - Number of most recent launches that ``Tuner::history()`` retains, 1024
+       by default. ``null`` keeps every launch, which grows with the run. It
+       does not influence tuning; see :doc:`post_evaluation_validation`.
    * - ``history``
      - Optional saved measurements; see :doc:`history_workflows`.
    * - ``random_seed``
@@ -151,8 +154,8 @@ The shipped YAML also uses online/adaptive, but enables a scheduler,
 a 40,000-launch exploration limit and cooling horizon, and two history files.
 Choose explicitly which starting configuration suits your application.
 
-The shipped file, with comments for statistics, horizon admission, and learned
-models, is the configuration reference:
+The shipped file, with comments for statistics and horizon admission, is the
+configuration reference:
 
 .. literalinclude:: ../../config/alpakaTune.yaml
    :language: yaml
@@ -160,44 +163,3 @@ models, is the configuration reference:
 
 The fixed-selection statistical controls affect retirement, not the correctness of
 the kernel. See :doc:`strategies` for the robust estimate and early-stop rules.
-
-Migrate combined modes
-----------------------
-
-YAML schema 4 replaces ``tuning.mode`` with ``tuning.exploration`` and
-``tuning.selection``. C++ replaces ``config.mode`` and ``TuningMode`` with
-``config.exploration`` (``ExplorationPolicy``) and ``config.selection``
-(``SelectionPolicy``). Use this mapping to preserve the old behaviour:
-
-.. list-table::
-   :header-rows: 1
-
-   * - Former YAML / C++ mode
-     - Exploration
-     - Selection
-   * - ``online_fixed`` / ``TuningMode::onlineFixed``
-     - ``online``
-     - ``fixed``
-   * - ``online_adaptive`` / ``TuningMode::onlineAdaptive``
-     - ``online``
-     - ``adaptive``
-   * - ``offline`` / ``TuningMode::offline``
-     - ``offline``
-     - ``fixed``
-
-Set ``schema_version: 4`` and remove ``mode``. Offline/adaptive is the new
-combination for adapting from saved measurements without further exploration.
-Online/adaptive can now also use exploration completion limits. Offline files
-must omit ``maximum_executions`` and ``maximum_retired_configurations``;
-``horizon`` is valid only for online/adaptive. ``replay_fast_path`` requires
-fixed selection.
-
-``completed()`` now means exploration has ended. Adaptive selection can continue
-measuring and switching configurations after it becomes true; use your own
-application loop bound for this workflow. ``info().selectionLocked`` reports a
-fixed replay winner. See :doc:`execution_modes` for the public status contract.
-
-Existing compact schema-2 and complete schema-13 JSON histories remain readable;
-the YAML schema change does not require recollection. Legacy combined-mode
-metadata in these histories does not select the current policies. The older
-``persistence`` map is still rejected; use ``history`` and ``complete_history``.

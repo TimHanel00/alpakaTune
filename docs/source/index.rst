@@ -29,7 +29,8 @@ Five concepts to keep in mind
 * **KernelBundle:** the launch prototype. Tunable markers in its arguments
   are replaced with selected values; ordinary arguments are passed through.
 * **Tuner:** state for one device, kernel-bundle type, and launch prototype.
-  Keep it alive across calls so it can learn.
+  Keep it alive across calls so it can learn. A tuner is not synchronized; do
+  not call one tuner from several threads at the same time.
 * **Policies:** online/offline controls exploration; adaptive/fixed controls
   whether configuration selection changes after exploration ends. Adaptive
   selection can reuse measured configurations without searching again.

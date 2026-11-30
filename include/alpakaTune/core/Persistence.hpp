@@ -14,6 +14,8 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -25,6 +27,30 @@
 
 namespace alpakaTune::detail
 {
+
+#if ALPAKA_TUNE_HAS_JSON
+    /** @brief Write @p store beside @p path and move it into place.
+     *
+     * A write that fails, for example on a full disk, leaves the previous file
+     * untouched.
+     * @throws std::runtime_error when the new content could not be written.
+     */
+    inline void replaceJsonFile(std::filesystem::path const& path, nlohmann::json const& store, std::string_view what)
+    {
+        auto temporary = path;
+        temporary += ".tmp";
+        auto output = std::ofstream{temporary};
+        output << store.dump(2) << '\n';
+        output.close();
+        if(!output)
+        {
+            auto ignored = std::error_code{};
+            std::filesystem::remove(temporary, ignored);
+            throw std::runtime_error{"Unable to write the alpakaTune " + std::string{what} + ": " + path.string()};
+        }
+        std::filesystem::rename(temporary, path);
+    }
+#endif
 
     /** @brief Process-shared, optionally shutdown-flushed persistence state.
      *
@@ -165,14 +191,7 @@ namespace alpakaTune::detail
             {
                 store["contexts"][fingerprint] = cache;
             }
-            auto temporary = path;
-            temporary += ".tmp";
-            std::ofstream output{temporary};
-            if(!output)
-                throw std::runtime_error{"Unable to write the alpakaTune persistent tuning cache."};
-            output << store.dump(2) << '\n';
-            output.close();
-            std::filesystem::rename(temporary, path);
+            replaceJsonFile(path, store, "complete history");
         }
 
         int m_schemaVersion{};
@@ -261,8 +280,8 @@ namespace alpakaTune::detail
             record.erase("candidate_index");
             result["configurations"].push_back(std::move(record));
         }
-        if(auto const adapter = cache.find("adapter"); adapter != cache.end() && adapter->is_object())
-            result["adapter"] = *adapter;
+        if(auto const state = cache.find("strategy_state"); state != cache.end() && state->is_object())
+            result["strategy_state"] = *state;
         return result;
     }
 #endif
@@ -359,14 +378,7 @@ namespace alpakaTune::detail
             }
             for(auto const& [fingerprint, context] : contexts)
                 store["contexts"][fingerprint] = context;
-            auto temporary = path;
-            temporary += ".tmp";
-            std::ofstream output{temporary};
-            if(!output)
-                throw std::runtime_error{"Unable to write the alpakaTune compact history."};
-            output << store.dump(2) << '\n';
-            output.close();
-            std::filesystem::rename(temporary, path);
+            replaceJsonFile(path, store, "compact history");
         }
 
         std::unordered_map<std::string, std::shared_ptr<nlohmann::json>> m_pendingCaches;

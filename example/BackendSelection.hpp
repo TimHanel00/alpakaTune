@@ -12,9 +12,18 @@
 #include <string>
 #include <string_view>
 
-namespace alpakaTune
+/** @file
+ * @brief `--backend api:deviceKind` and `--executor name` options of the example programs.
+ *
+ * This header is not part of the alpakaTune library interface and is not
+ * installed. It lets the examples and the benchmark runner restrict a run to
+ * one alpaka backend.
+ */
+
+namespace alpakaTune::example
 {
 
+    /** Backend requested on the command line; empty members match every backend. */
     struct BackendSelection
     {
         std::string api;
@@ -22,6 +31,7 @@ namespace alpakaTune
         std::string executor;
     };
 
+    /** The selection of this process, set once by consumeBackendOptions() before any backend is visited. */
     inline auto backendSelection() -> std::optional<BackendSelection>&
     {
         static auto selection = std::optional<BackendSelection>{};
@@ -44,6 +54,9 @@ namespace alpakaTune
         return value;
     }
 
+    /** @brief Remove the backend options from the argument list and remember them.
+     * @return false after reporting a malformed option on standard error.
+     */
     inline auto consumeBackendOptions(int& argc, char** argv) -> bool
     {
         auto selection = BackendSelection{};
@@ -107,6 +120,7 @@ namespace alpakaTune
         return true;
     }
 
+    /** @brief Whether @p backend matches the options given on the command line. */
     template<alpaka::concepts::BackendSpec T_Backend>
     inline auto backendSelected(T_Backend const& backend) -> bool
     {
@@ -124,4 +138,4 @@ namespace alpakaTune
                && (selection->executor.empty() || matches(executor, selection->executor));
     }
 
-} // namespace alpakaTune
+} // namespace alpakaTune::example

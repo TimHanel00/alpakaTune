@@ -68,14 +68,14 @@ FetchContent adds the dependency and its exported target:
    FetchContent_Declare(
      alpakaTune
      GIT_REPOSITORY https://github.com/alpaka-group/alpakaTune.git
-     GIT_TAG dev)
+     GIT_TAG 0.1.0)
    FetchContent_MakeAvailable(alpakaTune)
    add_executable(my_app main.cpp)
    target_link_libraries(my_app PRIVATE alpakaTune::alpakaTune)
    alpaka_finalize(my_app)
 
-``dev`` follows development; use a release tag or a tested commit for
-reproducible builds. With a local checkout,
+A release tag gives a reproducible build; ``dev`` follows development. With a
+local checkout,
 ``add_subdirectory(path/to/alpakaTune)`` can replace FetchContent. An existing
 ``alpaka::alpaka`` target is reused; otherwise the tuner fetches its pinned
 alpaka revision.

@@ -2,12 +2,13 @@
  * SPDX-License-Identifier: ISC
  */
 
+#include "BackendSelection.hpp"
 #include "ExampleHelper.hpp"
 #include "ExampleObjectives.hpp"
 
 #include <alpaka/alpaka.hpp>
 
-#include <tuning.hpp>
+#include <alpakaTune/alpakaTune.hpp>
 #include <unistd.h>
 
 #include <algorithm>
@@ -317,7 +318,7 @@ namespace alpaka::example::matrixMultiplication
 
 auto main(int argc, char* argv[]) -> int
 {
-    if(!alpakaTune::consumeBackendOptions(argc, argv))
+    if(!alpakaTune::example::consumeBackendOptions(argc, argv))
         return EXIT_FAILURE;
 
     if(!alpakaTune::example::consumeObjectiveOptions(argc, argv, "l2-misses"))
@@ -366,7 +367,7 @@ auto main(int argc, char* argv[]) -> int
     return onHost::executeForEach(
         [=](concepts::BackendSpec auto const& backend)
         {
-            if(!alpakaTune::backendSelected(backend))
+            if(!alpakaTune::example::backendSelected(backend))
                 return EXIT_SUCCESS;
             auto selector = onHost::makeDeviceSelector(onHost::DeviceSpec{backend});
             if(!selector.isAvailable())

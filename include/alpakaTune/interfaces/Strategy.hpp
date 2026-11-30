@@ -5,9 +5,13 @@
 
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -66,14 +70,14 @@ namespace alpakaTune
         }
     };
 
-    /** @brief Built-in normalized-parameter proposal algorithms. */
+    /** @brief Normalized-parameter proposal algorithms. */
     enum class StrategyKind
     {
         exhaustive, ///< Deterministic Cartesian traversal.
         random, ///< Seeded uniform proposals.
         simulatedAnnealing, ///< Seeded local proposals with cooling acceptance.
         bayesianOptimization, ///< Bounded RBF lower-confidence-bound search.
-        learnedHybrid, ///< Frozen model plus online residual ordering.
+        custom, ///< Application-defined algorithm, see TunerConfig::useStrategy().
     };
 
     /** @brief Return the stable YAML spelling of a strategy kind. */
@@ -89,13 +93,16 @@ namespace alpakaTune
             return "simulated_annealing";
         case StrategyKind::bayesianOptimization:
             return "bayesian_optimization";
-        case StrategyKind::learnedHybrid:
-            return "learned_hybrid";
+        case StrategyKind::custom:
+            return "custom";
         }
         return "unknown";
     }
 
-    /** @brief Parse a YAML strategy spelling.
+    /** @brief Parse the YAML spelling of a built-in strategy.
+     *
+     * A custom strategy is an object and therefore selected in code with
+     * TunerConfig::useStrategy(); YAML cannot name one.
      * @throws std::runtime_error if @p name is unsupported.
      */
     [[nodiscard]] inline auto strategyFromName(std::string_view name) -> StrategyKind
@@ -108,11 +115,104 @@ namespace alpakaTune
             return StrategyKind::simulatedAnnealing;
         if(name == "bayesian_optimization")
             return StrategyKind::bayesianOptimization;
-        if(name == "learned_hybrid")
-            return StrategyKind::learnedHybrid;
-        throw std::runtime_error{"YAML tuning.strategy must be exhaustive, random, simulated_annealing, "
-                                 "bayesian_optimization, or learned_hybrid."};
+        if(name == "custom")
+            throw std::runtime_error{"A custom strategy cannot be selected in YAML; call "
+                                     "TunerConfig::useStrategy() in code."};
+        throw std::runtime_error{"YAML tuning.strategy must be exhaustive, random, simulated_annealing, or "
+                                 "bayesian_optimization."};
     }
+
+    /** @brief Semantic category of one tuning dimension. */
+    enum class TuningDimensionKind
+    {
+        runtime, ///< Values passed to the kernel at run time (RVals, intervals).
+        compileTime, ///< Values or types selected among compiled variants (CVals, CTypes).
+        launch, ///< Launch shape: frame count and extent, or blocks and threads.
+        categorical, ///< Choices without a meaningful numeric order.
+    };
+
+    /** @brief Return a stable lower-case name of a dimension kind. */
+    [[nodiscard]] constexpr auto tuningDimensionKindName(TuningDimensionKind kind) -> std::string_view
+    {
+        switch(kind)
+        {
+        case TuningDimensionKind::runtime:
+            return "runtime";
+        case TuningDimensionKind::compileTime:
+            return "compile_time";
+        case TuningDimensionKind::launch:
+            return "launch";
+        case TuningDimensionKind::categorical:
+            return "categorical";
+        }
+        return "unknown";
+    }
+
+    /** @brief One normalized parameter of a tuning problem.
+     *
+     * A vector-valued tunable contributes one dimension per component; all of
+     * them carry the tunable's name and differ in componentIndex.
+     */
+    struct TuningDimension
+    {
+        /** Name of the tunable this dimension belongs to. */
+        std::string name;
+        TuningDimensionKind kind{TuningDimensionKind::runtime};
+        /** Number of discrete choices; the normalized step is 1 / (cardinality - 1). */
+        std::size_t cardinality{};
+        /** Component of a vector-valued tunable, zero for scalars. */
+        std::size_t componentIndex{};
+        /** Number of components of the tunable. */
+        std::size_t vectorArity{1u};
+        /** Numeric value of every choice in index order.
+         *
+         * Empty when a choice is not numeric (types, listed vectors) or when the
+         * dimension has more than maximumListedValues choices.
+         */
+        std::vector<float> concreteValues;
+
+        static constexpr std::size_t maximumListedValues = 4096u;
+    };
+
+    /** @brief Hardware limits of the device a tuner launches on, as reported by alpaka. */
+    struct TuningDevice
+    {
+        std::string name;
+        std::size_t multiProcessorCount{};
+        std::size_t warpSize{};
+        std::size_t maxThreadsPerBlock{};
+        std::size_t maxBlocksPerGrid{};
+        std::size_t globalMemCapacityBytes{};
+        std::size_t sharedMemPerBlockBytes{};
+    };
+
+    /** @brief What a tuner tells a strategy about its task when it constructs it.
+     *
+     * The description is fixed for the lifetime of the tuner. It identifies the
+     * workload by types and names only; launch and argument values are not part of
+     * it, because they may change between launches of one tuner.
+     */
+    struct TuningProblem
+    {
+        /** Kernel type name. */
+        std::string kernel;
+        /** Launch specification type: layout, dimension, index type and executor. */
+        std::string launchSpecification;
+        /** Context entries passed to makeTuner, such as the device and a label,
+         * each spelled "type=value" and sorted. */
+        std::vector<std::string> context;
+        /** Hash that identifies kernel, launch specification, metric, context and
+         * tunables, but not the device, strategy or seed. A strategy can use it to
+         * recognise the same workload on another device. */
+        std::string workloadId;
+        TuningDevice device;
+        /** One entry per normalized parameter, in ParameterConfiguration order. */
+        std::vector<TuningDimension> dimensions;
+        /** Candidates known at construction; a generated catalog grows afterwards. */
+        std::size_t candidateCount{};
+        /** Whether candidates come from a generated catalog instead of the Cartesian product. */
+        bool candidateCatalog{};
+    };
 
     /** @brief Validate a strategy's normalized output against the tuning shape.
      * @throws std::invalid_argument for wrong dimensionality or values outside
@@ -133,10 +233,14 @@ namespace alpakaTune
     }
 
     /**
-     * @brief Recommends normalized parameter configurations for a tuning context.
+     * @brief Read-only view of the tuner state that a strategy may consult.
      *
      * A recommendation is a vector with one float in [0, 1] for every tuning
      * dimension. Tuner owns the conversion to concrete candidate values.
+     *
+     * Every candidate has a stable ID in [0, candidateCount()). In a Cartesian
+     * space the ID is the row-major index of the candidate; in a generated
+     * catalog it is the position at which the candidate was added.
      */
     class StrategyContext
     {
@@ -146,9 +250,26 @@ namespace alpakaTune
         /** Number of discrete values represented by every normalized parameter. */
         [[nodiscard]] virtual auto parameterSizes() const noexcept -> std::span<std::size_t const> = 0;
 
+        /** @brief Whether the candidate may still be selected at all.
+         *
+         * False once a restriction, an application invalidation or a missing
+         * metric excluded it. Unlike candidateAvailable(), a valid candidate may
+         * currently be queued or already be completely measured.
+         */
         [[nodiscard]] virtual auto candidateValid(std::size_t id) const -> bool
         {
             return candidateAvailable(id);
+        }
+
+        /** @brief Whether the tuning-space restrictions permit the candidate.
+         *
+         * Evaluates the restrictions without launching, so a strategy can rank
+         * only permitted candidates. A launch may still reject a permitted
+         * candidate for its current launch values.
+         */
+        [[nodiscard]] virtual auto candidatePermitted(std::size_t id) const -> bool
+        {
+            return candidateValid(id);
         }
 
         /**
@@ -162,28 +283,39 @@ namespace alpakaTune
             -> std::optional<RuntimeObservation>
             = 0;
 
-        /** Catalog candidates have immutable IDs, independent of domain coordinates.
+        /** @brief Whether candidates come from a generated catalog.
+         *
+         * The tuner then asks ParameterStrategy::recommendCandidate() for an ID
+         * instead of ParameterStrategy::recommend() for a normalized vector.
          */
         [[nodiscard]] virtual auto hasCandidateCatalog() const noexcept -> bool
         {
             return false;
         }
 
+        /** Number of candidates that currently have an ID. */
         [[nodiscard]] virtual auto candidateCount() const noexcept -> std::size_t
         {
             return 0u;
         }
 
+        /** Normalized parameters of the candidate with this ID. */
         [[nodiscard]] virtual auto candidateConfiguration(std::size_t) const -> ParameterConfiguration
         {
             return {};
         }
 
+        /** @brief Whether proposing the candidate now would start a measurement.
+         *
+         * False for invalid candidates, for candidates that are already queued and,
+         * with fixed selection, for candidates that are completely measured.
+         */
         [[nodiscard]] virtual auto candidateAvailable(std::size_t) const -> bool
         {
             return false;
         }
 
+        /** Runtime observation of the candidate with this ID, if sampled. */
         [[nodiscard]] virtual auto candidateObservation(std::size_t) const -> std::optional<RuntimeObservation>
         {
             return std::nullopt;
@@ -209,6 +341,11 @@ namespace alpakaTune
      * queue state, or application lifetime. The tuner reports each proposal's
      * disposition once. Both scheduled and activeDuplicate are accepted
      * recommendations.
+     *
+     * Derive from this class and select the strategy with
+     * TunerConfig::useStrategy(). Only recommend() is mandatory. The tuner
+     * constructs one strategy per tuner and calls it from the thread that
+     * enqueues.
      */
     class ParameterStrategy
     {
@@ -218,13 +355,20 @@ namespace alpakaTune
         /** @brief Produce one normalized proposal without an internal retry loop. */
         [[nodiscard]] virtual auto recommend(StrategyContext const& context) -> ParameterConfiguration = 0;
 
-        /** Optional stable-ID path. Old custom strategies retain their Cartesian API.
+        /** @brief Whether recommendCandidate() is implemented.
+         *
+         * Required for generated candidate catalogs, where a normalized vector
+         * does not identify a candidate.
          */
         [[nodiscard]] virtual auto supportsCandidateCatalog() const noexcept -> bool
         {
             return false;
         }
 
+        /** @brief Propose one candidate of a generated catalog by its stable ID.
+         *
+         * Return nullopt when no candidate is worth proposing at the moment.
+         */
         [[nodiscard]] virtual auto recommendCandidate(StrategyContext const&) -> std::optional<std::size_t>
         {
             return std::nullopt;
@@ -239,8 +383,10 @@ namespace alpakaTune
         {
         }
 
-        /** Exact-ID feedback for generated spaces; the default preserves old
-         * callbacks. */
+        /** @brief Result of the preceding recommendCandidate(), with the exact ID.
+         *
+         * Forwards to recommendationResult() unless overridden.
+         */
         virtual void candidateRecommendationResult(
             std::size_t,
             ParameterConfiguration const& configuration,
@@ -249,6 +395,10 @@ namespace alpakaTune
             recommendationResult(configuration, disposition);
         }
 
+        /** @brief Remove an invalidated catalog candidate from strategy state.
+         *
+         * Forwards to configurationInvalidated() unless overridden.
+         */
         virtual void candidateInvalidated(std::size_t, ParameterConfiguration const& configuration)
         {
             configurationInvalidated(configuration);
@@ -258,6 +408,55 @@ namespace alpakaTune
         virtual void configurationInvalidated(ParameterConfiguration const&)
         {
         }
+
+        /** @brief Serialize what the strategy learned, to be stored with the history.
+         *
+         * The tuner stores the text unchanged next to the measurements and hands
+         * it to restoreState() of a strategy with the same name in a later run.
+         * Return an empty string to store nothing, which is the default.
+         */
+        [[nodiscard]] virtual auto saveState() const -> std::string
+        {
+            return {};
+        }
+
+        /** @brief Continue from a state that saveState() wrote in an earlier run.
+         *
+         * Called at most once, before the first recommendation. Return false to
+         * reject a state that is malformed or belongs to another version of the
+         * strategy; the tuner then proceeds as if none had been stored.
+         */
+        [[nodiscard]] virtual auto restoreState(std::string_view) -> bool
+        {
+            return false;
+        }
+
+        /** @brief Short diagnostic text reported as TunerInfo::strategyStatus.
+         *
+         * Empty by default. A strategy may report, for example, that it fell back
+         * to another algorithm.
+         */
+        [[nodiscard]] virtual auto status() const -> std::string
+        {
+            return {};
+        }
+    };
+
+    /** @brief Constructs the strategy of one tuner.
+     *
+     * Called once per tuner, at its first launch, with the description of the
+     * tuning problem and a seed derived from TunerConfig::randomSeed and the
+     * tuner identity. Using only this seed for random decisions keeps a run
+     * reproducible.
+     */
+    using StrategyFactory = std::function<std::unique_ptr<ParameterStrategy>(TuningProblem const&, std::uint64_t)>;
+
+    /** @brief An application-defined strategy and the name it is persisted under. */
+    struct CustomStrategy
+    {
+        /** Identifies the strategy in histories; saved state is restored only under the same name. */
+        std::string name;
+        StrategyFactory make;
     };
 
 } // namespace alpakaTune

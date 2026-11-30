@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "AdaptivePi.hpp"
 
-#include <alpakaTune/BackendSelection.hpp>
+#include "BackendSelection.hpp"
 
 #include <iomanip>
 #include <iostream>
@@ -12,7 +12,7 @@ int main(int argc, char** argv)
 {
     try
     {
-        if(!alpakaTune::consumeBackendOptions(argc, argv))
+        if(!alpakaTune::example::consumeBackendOptions(argc, argv))
             return 1;
         double budget = 0.01;
         double maximumError = 1.0e-3;
@@ -48,7 +48,7 @@ int main(int argc, char** argv)
         auto const status = alpaka::onHost::executeForEach(
             [&](alpaka::concepts::BackendSpec auto const& backend)
             {
-                if(!alpakaTune::backendSelected(backend))
+                if(!alpakaTune::example::backendSelected(backend))
                     return 0;
                 auto selector = alpaka::onHost::makeDeviceSelector(alpaka::onHost::DeviceSpec{backend});
                 if(!selector.isAvailable())

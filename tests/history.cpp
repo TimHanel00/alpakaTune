@@ -3,7 +3,6 @@
 
 #include <alpakaTune/core/Persistence.hpp>
 #include <alpakaTune/store/RuntimeHistory.hpp>
-#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cstdlib>
@@ -12,6 +11,9 @@
 #include <memory>
 #include <sstream>
 #include <string>
+
+#if ALPAKA_TUNE_HAS_JSON
+#    include <nlohmann/json.hpp>
 
 namespace
 {
@@ -23,13 +25,7 @@ namespace
             {"metric", {{"kind", "timing"}, {"name", "runtime_seconds"}}},
             {"sampling_seed", 42u},
             {"sample_count", sampleCount},
-            {"adapter",
-             {{"model_digest", "digest"},
-              {"state_version", 1},
-              {"coefficients", {1.0, 2.0}},
-              {"observations_since_update", 1},
-              {"update_count", 2},
-              {"observations", nlohmann::json::array()}}}};
+            {"strategy_state", {{"strategy", "stateful"}, {"state", "opaque text"}}}};
         for(std::size_t candidate = 0u; candidate < 6u; ++candidate)
             cache["records"][std::to_string(candidate)]
                 = {{"candidate_index", candidate},
@@ -48,13 +44,14 @@ namespace
     }
 
 } // namespace
+#endif
 
 auto main() -> int
 {
 #if ALPAKA_TUNE_HAS_JSON
     auto const four = alpakaTune::detail::sampledHistoryContext(stagedHistory(4u));
     if(four != alpakaTune::detail::sampledHistoryContext(stagedHistory(4u)) || four.at("configurations").size() != 4u
-       || !four.contains("adapter"))
+       || four.value("strategy_state", nlohmann::json{}).value("state", "") != "opaque text")
         return EXIT_FAILURE;
     auto previousRuntime = 0.0;
     for(std::size_t rank = 0u; rank < four.at("configurations").size(); ++rank)
@@ -92,7 +89,7 @@ auto main() -> int
     input >> persisted;
     if(persisted.at("schema_version") != alpakaTune::detail::historySchemaVersion
        || persisted.at("contexts").at("context").at("configurations").size() != 4u
-       || !persisted.at("contexts").at("context").contains("adapter"))
+       || !persisted.at("contexts").at("context").contains("strategy_state"))
         return EXIT_FAILURE;
 
     {

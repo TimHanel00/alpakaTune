@@ -7,17 +7,36 @@ project(alpakaTune VERSION 0.1.0 LANGUAGES CXX)
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
+# The headers carry their own version so that code can test it without CMake.
+file(
+    STRINGS
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/alpakaTune/version.hpp"
+    _alpakaTune_header_version
+    REGEX "inline constexpr char version\\[\\] = \"[0-9.]+\";"
+)
+if(NOT _alpakaTune_header_version MATCHES "\"${PROJECT_VERSION}\"")
+    message(FATAL_ERROR "include/alpakaTune/version.hpp does not state the project version ${PROJECT_VERSION}")
+endif()
+file(
+    STRINGS
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/alpakaTune/version.hpp"
+    _alpakaTune_header_version_macros
+    REGEX "#define ALPAKA_TUNE_VERSION_(MAJOR|MINOR|PATCH) [0-9]+"
+)
+list(TRANSFORM _alpakaTune_header_version_macros REPLACE ".* ([0-9]+)$" "\\1")
+list(JOIN _alpakaTune_header_version_macros "." _alpakaTune_header_version_macros)
+if(NOT _alpakaTune_header_version_macros STREQUAL PROJECT_VERSION)
+    message(FATAL_ERROR "The version macros in include/alpakaTune/version.hpp do not equal ${PROJECT_VERSION}")
+endif()
+
 option(alpakaTune_BUILD_TESTING "Build alpakaTune tests" OFF)
 option(alpakaTune_BUILD_EXAMPLES "Build alpakaTune examples" OFF)
 option(alpakaTune_HEADER_CHECKS "Build public-header self-containment checks" OFF)
 option(alpakaTune_CLANG_TIDY "Run clang-tidy on public headers, tests and examples (requires Clang)" OFF)
 option(alpakaTune_INSTALL_TEST "Test that an installed alpakaTune is usable through find_package" OFF)
+# A project that consumes alpakaTune through FetchContent or add_subdirectory does not install it by default.
+option(alpakaTune_INSTALL "Generate install rules for alpakaTune" ${PROJECT_IS_TOP_LEVEL})
 option(alpakaTune_ENABLE_PERSISTENCE "Enable JSON persistent histories" ON)
-set(alpakaTune_BUNDLED_MODEL
-    "${CMAKE_CURRENT_SOURCE_DIR}/models/alpakaTune-default.atml"
-    CACHE FILEPATH
-    "Approved learned-hybrid model artifact bundled with alpakaTune"
-)
 
 option(alpakaTune_DEP_METRICS "Enable optional alpakaMetrics integration" OFF)
 include(cmake/Dependencies.cmake)
@@ -79,18 +98,6 @@ target_compile_definitions(
     alpakaTune
     INTERFACE ALPAKA_TUNE_DEFAULT_CONFIG="${CMAKE_CURRENT_SOURCE_DIR}/config/alpakaTune.yaml"
 )
-if(EXISTS "${alpakaTune_BUNDLED_MODEL}")
-    file(SIZE "${alpakaTune_BUNDLED_MODEL}" alpakaTune_BUNDLED_MODEL_SIZE)
-    if(alpakaTune_BUNDLED_MODEL_SIZE GREATER 5242880)
-        message(FATAL_ERROR "The bundled alpakaTune model must not exceed 5 MiB")
-    endif()
-    get_filename_component(alpakaTune_BUNDLED_MODEL_NAME "${alpakaTune_BUNDLED_MODEL}" NAME)
-    set(alpakaTune_HAS_BUNDLED_MODEL ON)
-    target_compile_definitions(alpakaTune INTERFACE ALPAKA_TUNE_DEFAULT_MODEL="${alpakaTune_BUNDLED_MODEL}")
-else()
-    set(alpakaTune_HAS_BUNDLED_MODEL OFF)
-    set(alpakaTune_BUNDLED_MODEL_NAME "")
-endif()
 
 if(alpakaTune_ENABLE_PERSISTENCE)
     target_link_libraries(alpakaTune INTERFACE nlohmann_json::nlohmann_json)
@@ -107,28 +114,26 @@ if(alpakaTune_DEP_METRICS)
     target_compile_definitions(alpakaTune_metrics INTERFACE ALPAKA_TUNE_METRICS=1)
 endif()
 
-install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
-install(FILES config/alpakaTune.yaml DESTINATION ${CMAKE_INSTALL_DATADIR}/alpakaTune)
-if(alpakaTune_HAS_BUNDLED_MODEL)
-    install(FILES "${alpakaTune_BUNDLED_MODEL}" DESTINATION ${CMAKE_INSTALL_DATADIR}/alpakaTune/models)
-    if(EXISTS "${alpakaTune_BUNDLED_MODEL}.json")
-        install(FILES "${alpakaTune_BUNDLED_MODEL}.json" DESTINATION ${CMAKE_INSTALL_DATADIR}/alpakaTune/models)
-    endif()
+if(alpakaTune_INSTALL)
+    install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+    install(FILES config/alpakaTune.yaml DESTINATION ${CMAKE_INSTALL_DATADIR}/alpakaTune)
+    configure_package_config_file(
+        cmake/alpakaTuneConfig.cmake.in
+        ${CMAKE_CURRENT_BINARY_DIR}/alpakaTuneConfig.cmake
+        INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/alpakaTune
+    )
+    write_basic_package_version_file(
+        ${CMAKE_CURRENT_BINARY_DIR}/alpakaTuneConfigVersion.cmake
+        VERSION ${PROJECT_VERSION}
+        COMPATIBILITY SameMajorVersion
+    )
+    install(
+        FILES
+            ${CMAKE_CURRENT_BINARY_DIR}/alpakaTuneConfig.cmake
+            ${CMAKE_CURRENT_BINARY_DIR}/alpakaTuneConfigVersion.cmake
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/alpakaTune
+    )
 endif()
-configure_package_config_file(
-    cmake/alpakaTuneConfig.cmake.in
-    ${CMAKE_CURRENT_BINARY_DIR}/alpakaTuneConfig.cmake
-    INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/alpakaTune
-)
-write_basic_package_version_file(
-    ${CMAKE_CURRENT_BINARY_DIR}/alpakaTuneConfigVersion.cmake
-    VERSION ${PROJECT_VERSION}
-    COMPATIBILITY SameMajorVersion
-)
-install(
-    FILES ${CMAKE_CURRENT_BINARY_DIR}/alpakaTuneConfig.cmake ${CMAKE_CURRENT_BINARY_DIR}/alpakaTuneConfigVersion.cmake
-    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/alpakaTune
-)
 
 if(alpakaTune_HEADER_CHECKS OR alpakaTune_BUILD_TESTING OR alpakaTune_CLANG_TIDY)
     include(CTest)

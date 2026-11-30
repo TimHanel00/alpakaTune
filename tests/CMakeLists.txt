@@ -41,6 +41,11 @@ target_link_libraries(alpakaTune_user_invalidation_tests PRIVATE alpakaTune::alp
 alpaka_finalize(alpakaTune_user_invalidation_tests)
 add_test(NAME alpakaTune_user_invalidation_tests COMMAND alpakaTune_user_invalidation_tests)
 
+add_executable(alpakaTune_custom_strategy_tests custom_strategy.cpp)
+target_link_libraries(alpakaTune_custom_strategy_tests PRIVATE alpakaTune::alpakaTune Catch2::Catch2WithMain)
+alpaka_finalize(alpakaTune_custom_strategy_tests)
+add_test(NAME alpakaTune_custom_strategy_tests COMMAND alpakaTune_custom_strategy_tests)
+
 add_executable(alpakaTune_custom_metric_tests custom_metric.cpp)
 target_link_libraries(alpakaTune_custom_metric_tests PRIVATE alpakaTune::alpakaTune Catch2::Catch2WithMain)
 alpaka_finalize(alpakaTune_custom_metric_tests)
@@ -60,11 +65,6 @@ add_executable(alpakaTune_strategy_tests strategy.cpp)
 target_link_libraries(alpakaTune_strategy_tests PRIVATE alpakaTune::alpakaTune)
 alpaka_finalize(alpakaTune_strategy_tests)
 add_test(NAME alpakaTune_strategy_tests COMMAND alpakaTune_strategy_tests)
-
-add_executable(alpakaTune_learned_hybrid_tests learned_hybrid_strategy.cpp)
-target_link_libraries(alpakaTune_learned_hybrid_tests PRIVATE alpakaTune::alpakaTune)
-alpaka_finalize(alpakaTune_learned_hybrid_tests)
-add_test(NAME alpakaTune_learned_hybrid_tests COMMAND alpakaTune_learned_hybrid_tests)
 
 add_executable(alpakaTune_runtime_history_tests runtime_history.cpp)
 target_link_libraries(alpakaTune_runtime_history_tests PRIVATE alpakaTune::alpakaTune)
@@ -226,6 +226,13 @@ foreach(_tutorial_variant IN ITEMS runtime compile_time)
         )
     endif()
 endforeach()
+
+# Compile and run the custom strategy shown by the Sphinx strategies page.
+add_executable(alpakaTune_custom_strategy_example ${PROJECT_SOURCE_DIR}/docs/examples/custom_strategy/main.cpp)
+target_link_libraries(alpakaTune_custom_strategy_example PRIVATE alpakaTune::alpakaTune)
+alpaka_finalize(alpakaTune_custom_strategy_example)
+add_test(NAME alpakaTune_custom_strategy_example COMMAND alpakaTune_custom_strategy_example)
+set_tests_properties(alpakaTune_custom_strategy_example PROPERTIES TIMEOUT 120 LABELS documentation)
 
 add_executable(alpakaTune_managed_space_tests managed_space.cpp)
 target_link_libraries(alpakaTune_managed_space_tests PRIVATE alpakaTune::alpakaTune Catch2::Catch2WithMain)

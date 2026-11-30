@@ -242,6 +242,9 @@ namespace alpakaTune
         double horizonOffsetWithActiveHistory{0.8};
         /** Parameter-proposal algorithm; admission remains tuner-owned. */
         StrategyKind strategy{StrategyKind::exhaustive};
+        /** Application-defined algorithm used when strategy is StrategyKind::custom.
+         * Set both members with useStrategy(). */
+        std::optional<CustomStrategy> customStrategy;
         /** Objective minimized by built-in measurement. Metrics other than runtime
          * measure through alpakaMetrics and need the alpakaTune::metrics component.
          */
@@ -254,18 +257,33 @@ namespace alpakaTune
         HistoryConfig history;
         /** Complete raw-sample history policy. */
         CompleteHistoryConfig completeHistory;
-        /** Optional override for the model used by the learned-hybrid strategy. */
-        std::filesystem::path learnedModelFile{
-#ifdef ALPAKA_TUNE_DEFAULT_MODEL
-            ALPAKA_TUNE_DEFAULT_MODEL
-#endif
-        };
-        /** Non-learned strategy used when a model cannot be loaded safely. */
-        StrategyKind learnedFallback{StrategyKind::random};
-        /** Maximum number of unmeasured learned candidates held at once. */
-        std::size_t learnedCandidatePoolSize{4096u};
-        /** Maximum number of candidates sent through one learned scoring batch. */
-        std::size_t learnedCandidateBatchSize{256u};
+        /** Most recent launches that Tuner::history() is guaranteed to retain.
+         *
+         * Older launch records are dropped, which bounds the memory of a tuner in a
+         * long-running application. Disengage to retain every launch. Tuning
+         * decisions do not depend on this record.
+         */
+        std::optional<std::size_t> executionHistoryLimit{1024u};
+
+        /** @brief Select an application-defined strategy.
+         *
+         * @param name identifies the strategy in persistent histories. State saved
+         * by ParameterStrategy::saveState() is restored only under the same name.
+         * @param make constructs the strategy of each tuner created from this
+         * configuration.
+         */
+        void useStrategy(std::string name, StrategyFactory make)
+        {
+            strategy = StrategyKind::custom;
+            customStrategy = CustomStrategy{.name = std::move(name), .make = std::move(make)};
+        }
+
+        /** @brief Name of the selected strategy as stored in histories. */
+        [[nodiscard]] auto selectedStrategyName() const -> std::string
+        {
+            return strategy == StrategyKind::custom && customStrategy ? customStrategy->name
+                                                                      : std::string{strategyName(strategy)};
+        }
 
         /** @brief Load a mutable configuration from schema-version-4 YAML.
          * @throws std::runtime_error for missing, malformed, or unsupported input.
@@ -354,18 +372,14 @@ namespace alpakaTune
             }
             if(!root.IsMap())
                 throw std::runtime_error{"alpakaTune YAML configuration must contain a map."};
-            rejectUnknown(
-                root,
-                {"schema_version", "tuning", "queue", "history", "complete_history", "learning", "space"},
-                "root");
+            rejectUnknown(root, {"schema_version", "tuning", "queue", "history", "complete_history", "space"}, "root");
             if(!root["schema_version"])
                 throw std::runtime_error{"Missing YAML key: schema_version"};
             auto const schemaVersion = root["schema_version"].as<int>();
             if(schemaVersion != 4)
-                throw std::runtime_error{"Unsupported alpakaTune YAML schema_version; "
-                                         "migrate to schema_version: "
-                                         "4 with tuning.exploration and tuning.selection "
-                                         "instead of tuning.mode."};
+                throw std::runtime_error{
+                    "Unsupported alpakaTune YAML schema_version " + std::to_string(schemaVersion) + " in '"
+                    + path.string() + "'; this version reads schema_version: 4."};
             if(!root["tuning"] || !root["tuning"].IsMap())
                 throw std::runtime_error{"Missing YAML map: tuning"};
             if(root["queue"] && !root["queue"].IsMap())
@@ -379,9 +393,6 @@ namespace alpakaTune
             auto const queue = root["queue"];
             auto const history = root["history"];
             auto const completeHistory = root["complete_history"];
-            auto const learning = root["learning"];
-            if(learning && !learning.IsMap())
-                throw std::runtime_error{"YAML learning must contain a map."};
             rejectUnknown(
                 tuning,
                 {"budget",
@@ -393,7 +404,6 @@ namespace alpakaTune
                  "metric",
                  "weighted_metric",
                  "random_seed",
-                 "warmup_runs",
                  "runs_per_candidate",
                  "minimum_runs_per_candidate",
                  "ci_check_interval",
@@ -403,13 +413,12 @@ namespace alpakaTune
                  "mann_whitney_early_stop",
                  "mann_whitney_min_samples",
                  "mann_whitney_alpha",
-                 "noise_cancellation_window",
-                 "max_consecutive_runs",
                  "maximum_consecutive_strategy_retries",
                  "horizon",
                  "maximum_executions",
                  "maximum_retired_configurations",
                  "history_window_size",
+                 "execution_history_limit",
                  "revisit_admission_steepness",
                  "score_temperature_start",
                  "score_temperature_end",
@@ -424,11 +433,6 @@ namespace alpakaTune
                 rejectUnknown(history, {"file", "read", "write", "sample_count"}, "history");
             if(completeHistory)
                 rejectUnknown(completeHistory, {"file", "read", "write"}, "complete_history");
-            if(learning)
-                rejectUnknown(
-                    learning,
-                    {"model", "fallback", "candidate_pool_size", "candidate_batch_size"},
-                    "learning");
 
             TunerConfig defaults;
             if(auto const budget = tuning["budget"]; budget)
@@ -560,6 +564,13 @@ namespace alpakaTune
             if(!defaults.horizon && tuning["horizon_offset_with_active_history"].IsDefined())
                 throw std::runtime_error{"YAML horizon_offset_with_active_history requires horizon."};
             defaults.historyWindowSize = optionalPositive(tuning, "history_window_size", defaults.historyWindowSize);
+            if(auto const limit = tuning["execution_history_limit"]; limit.IsDefined())
+            {
+                if(limit.IsNull())
+                    defaults.executionHistoryLimit.reset();
+                else
+                    defaults.executionHistoryLimit = requirePositive(tuning, "execution_history_limit");
+            }
             defaults.revisitAdmissionSteepness
                 = optionalPositiveFinite(tuning, "revisit_admission_steepness", defaults.revisitAdmissionSteepness);
             defaults.scoreTemperatureStart
@@ -594,22 +605,6 @@ namespace alpakaTune
                 defaults.completeHistory.read = completeHistory["read"].as<bool>();
             if(completeHistory && completeHistory["write"])
                 defaults.completeHistory.write = completeHistory["write"].as<bool>();
-            if(learning && learning["model"])
-            {
-                auto const model = learning["model"].as<std::string>();
-                if(model.empty())
-                    throw std::runtime_error{"YAML learning.model must not be empty."};
-                defaults.learnedModelFile = model;
-            }
-            if(learning && learning["fallback"])
-                defaults.learnedFallback = strategyFromName(learning["fallback"].as<std::string>());
-            if(learning)
-            {
-                defaults.learnedCandidatePoolSize
-                    = optionalPositive(learning, "candidate_pool_size", defaults.learnedCandidatePoolSize);
-                defaults.learnedCandidateBatchSize
-                    = optionalPositive(learning, "candidate_batch_size", defaults.learnedCandidateBatchSize);
-            }
             if(auto const space = root["space"]; space)
             {
                 if(!space.IsMap())
@@ -781,14 +776,29 @@ namespace alpakaTune
            && std::filesystem::absolute(*history.file).lexically_normal()
                   == std::filesystem::absolute(*completeHistory.file).lexically_normal())
             throw std::invalid_argument{"Compact and complete history must use different files."};
-        if(learnedFallback != StrategyKind::random)
-            throw std::invalid_argument{"TunerConfig::learnedFallback currently "
-                                        "supports only StrategyKind::random."};
-        positive(learnedCandidatePoolSize, "TunerConfig::learnedCandidatePoolSize");
-        positive(learnedCandidateBatchSize, "TunerConfig::learnedCandidateBatchSize");
-        if(learnedCandidateBatchSize > learnedCandidatePoolSize)
-            throw std::invalid_argument{"TunerConfig::learnedCandidateBatchSize must not exceed "
-                                        "learnedCandidatePoolSize."};
+        if(executionHistoryLimit)
+            positive(*executionHistoryLimit, "TunerConfig::executionHistoryLimit");
+        if(strategy == StrategyKind::custom)
+        {
+            if(!customStrategy || !customStrategy->make)
+                throw std::invalid_argument{"StrategyKind::custom requires TunerConfig::customStrategy; set both "
+                                            "with TunerConfig::useStrategy()."};
+            if(customStrategy->name.empty())
+                throw std::invalid_argument{"A custom strategy needs a non-empty name."};
+            for(auto builtIn :
+                {StrategyKind::exhaustive,
+                 StrategyKind::random,
+                 StrategyKind::simulatedAnnealing,
+                 StrategyKind::bayesianOptimization,
+                 StrategyKind::custom})
+                if(customStrategy->name == strategyName(builtIn))
+                    throw std::invalid_argument{
+                        "A custom strategy must not use the reserved name '" + customStrategy->name + "'."};
+        }
+        else if(customStrategy)
+            throw std::invalid_argument{
+                "TunerConfig::customStrategy is set but strategy selects '" + std::string{strategyName(strategy)}
+                + "'; select it with TunerConfig::useStrategy()."};
     }
 
     inline auto TunerConfig::fromYaml(std::filesystem::path path) -> TunerConfig

@@ -5,18 +5,17 @@
 
 #include "alpakaTune/interfaces/Strategy.hpp"
 #include "alpakaTune/strategy/BayesianOptimizationStrategy.hpp"
-#include "alpakaTune/strategy/LearnedHybridStrategy.hpp"
 #include "alpakaTune/strategy/RandomStrategy.hpp"
 #include "alpakaTune/strategy/SimulatedAnnealingStrategy.hpp"
 
 #include <cstdint>
-#include <filesystem>
 #include <memory>
 #include <stdexcept>
 
 namespace alpakaTune
 {
 
+    /** Proposes every candidate once, in row-major or catalog order. */
     class ExhaustiveStrategy final : public ParameterStrategy
     {
     public:
@@ -60,12 +59,12 @@ namespace alpakaTune
         std::size_t m_nextCandidate{};
     };
 
-    [[nodiscard]] inline auto makeParameterStrategy(
-        StrategyKind kind,
-        std::uint64_t seed,
-        LearnedModelContextDescriptor const* learnedContext = nullptr,
-        std::filesystem::path const& learnedModel = {},
-        LearnedHybridOptions learnedOptions = {}) -> std::unique_ptr<ParameterStrategy>
+    /** @brief Construct a built-in strategy.
+     * @throws std::invalid_argument for StrategyKind::custom, which is constructed
+     * by the factory in TunerConfig::customStrategy.
+     */
+    [[nodiscard]] inline auto makeParameterStrategy(StrategyKind kind, std::uint64_t seed)
+        -> std::unique_ptr<ParameterStrategy>
     {
         switch(kind)
         {
@@ -77,10 +76,8 @@ namespace alpakaTune
             return std::make_unique<SimulatedAnnealingStrategy>(seed);
         case StrategyKind::bayesianOptimization:
             return std::make_unique<BayesianOptimizationStrategy>(seed);
-        case StrategyKind::learnedHybrid:
-            if(learnedContext == nullptr)
-                throw std::invalid_argument{"The learned-hybrid strategy requires a Tuner-owned model context."};
-            return std::make_unique<LearnedHybridStrategy>(learnedModel, *learnedContext, seed, learnedOptions);
+        case StrategyKind::custom:
+            throw std::invalid_argument{"A custom strategy is constructed by TunerConfig::customStrategy."};
         }
         throw std::logic_error{"Unknown alpakaTune strategy kind."};
     }

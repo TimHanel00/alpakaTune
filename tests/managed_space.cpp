@@ -204,8 +204,7 @@ TEST_CASE("every built-in strategy selects registered IDs as the catalog grows",
         {alpakaTune::StrategyKind::exhaustive,
          alpakaTune::StrategyKind::random,
          alpakaTune::StrategyKind::simulatedAnnealing,
-         alpakaTune::StrategyKind::bayesianOptimization,
-         alpakaTune::StrategyKind::learnedHybrid})
+         alpakaTune::StrategyKind::bayesianOptimization})
     {
         auto config = configFor();
         config.strategy = strategy;

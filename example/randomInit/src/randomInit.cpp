@@ -2,13 +2,14 @@
  * SPDX-License-Identifier: MPL-2.0
  */
 
+#include "BackendSelection.hpp"
 #include "ExampleHelper.hpp"
 #include "randomInitNormal.hpp"
 
 #include <alpaka/alpaka.hpp>
 #include <alpaka/onHost/executeForEach.hpp>
 
-#include <tuning.hpp>
+#include <alpakaTune/alpakaTune.hpp>
 
 #include <cmath>
 #include <iostream>
@@ -389,7 +390,7 @@ void help(char* argv[])
 
 auto main(int argc, char* argv[]) -> int
 {
-    if(!alpakaTune::consumeBackendOptions(argc, argv))
+    if(!alpakaTune::example::consumeBackendOptions(argc, argv))
         return EXIT_FAILURE;
     // Default value if no command line argument used
     size_t numElements = numberOfElements;
@@ -429,7 +430,7 @@ auto main(int argc, char* argv[]) -> int
     return onHost::executeForEach(
         [=](alpaka::concepts::BackendSpec auto const& backend)
         {
-            if(!alpakaTune::backendSelected(backend))
+            if(!alpakaTune::example::backendSelected(backend))
                 return EXIT_SUCCESS;
             auto selector = onHost::makeDeviceSelector(alpaka::onHost::DeviceSpec{backend});
             if(!selector.isAvailable())

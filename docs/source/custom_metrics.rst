@@ -120,5 +120,5 @@ The last-enqueue contract also applies to ``provideMetrics()``. Eligibility is
 checked before the callable runs, so duplicate submissions do not invoke it.
 Exceptions and invalid scores leave the launch awaiting a metric; retry before
 the next enqueue, or explicitly invalidate the candidate. Terminal replays may
-attach a score without adding it to tuning statistics. Existing
-``provideMetric(double)`` remains available on callable-objective tuners.
+attach a score without adding it to tuning statistics.
+``provideMetric(double)`` is also available on callable-objective tuners.

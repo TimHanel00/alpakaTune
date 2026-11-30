@@ -11,8 +11,8 @@ Compact history
 ---------------
 
 ``TunerConfig::history`` is the preferred restart source. Its schema contains
-an objective-ordered selection of measured configurations and compatible
-learned-hybrid residual-adapter state when available. Each
+an objective-ordered selection of measured configurations and the saved state
+of the strategy when it provides one. Each
 configuration record contains its readable values, robust median objective, and
 retained measurement count. It omits raw timings, execution
 counters, policy diagnostics, and timestamps.
@@ -30,9 +30,9 @@ summary. A compact summary is restored as median-valued samples, clamped to the
 new tuner's rolling history-window size. This preserves the persisted decision
 estimate but cannot reconstruct the discarded runtime distribution.
 
-The compact adapter block duplicates the coefficients, observations, pending
-batch count, update count, and model digest stored by complete history. It does
-not include model-loading or candidate-pool diagnostics.
+A strategy that implements ``saveState()`` has its text stored as
+``strategy_state`` together with the strategy name, in the compact and in the
+complete history. See :ref:`custom-strategies`.
 
 Complete history
 ----------------
@@ -40,12 +40,12 @@ Complete history
 ``TunerConfig::completeHistory`` stores detailed measurements and diagnostics.
 Complete history schema 13 retains raw rolling samples, sparse Cartesian
 candidate arrays, lifecycle and completion state, admission counters, metadata,
-timestamps, learned diagnostics, residual-adapter state, and application-side
+timestamps, a description of the tuning problem (device limits and tuning
+dimensions), saved strategy state, and application-side
 candidate invalidations. It also identifies the compile-time-selected metric
 and records candidates rejected because their application metric was omitted.
 Invalidated or missing-metric samples remain available for diagnostics, but
 those candidates are excluded from winner selection and compact history.
-Complete histories from earlier schemas require a fresh collection.
 
 Read precedence
 ---------------
@@ -59,10 +59,10 @@ completion while retaining the restored timings. Offline/fixed uses the loaded
 estimates for replay. Offline/adaptive retains the measurements, resets its
 run-local counters, and remeasures known configurations directly.
 
-A valid compact adapter also wins. Complete adapter state is used only when
-compact history has no adapter compatible with the configured model digest and
-feature dimensions. Missing or malformed optional adapter data never discards
-otherwise valid timing history.
+Saved strategy state is offered to the strategy of the same name, the compact
+copy first. The complete copy is offered only when the strategy rejects the
+compact one. Missing or rejected strategy state never discards otherwise valid
+timing history.
 
 Compact-only offline/fixed replays the best summarized configuration.
 Compact-only offline/adaptive measures and switches among the summarized
@@ -71,12 +71,10 @@ unless complete history supplies their measurements. Online exploration starts
 with restored configurations marked as measured for strategy decisions, with
 zero current-run samples and execution count, and exploration incomplete.
 ``loadedFromCache()`` reports true when either source restores compatible
-timing or adapter state.
+timing or strategy state.
 
-Offline adaptive reuse does not construct a strategy or run learned inference.
-When writes are enabled, compatible loaded residual-adapter state is retained
-for a later online run, without fitting it to the reuse measurements. Complete
-history reports this learned state as ``known_reuse``.
+Offline exploration does not construct a strategy. When writes are enabled,
+loaded strategy state is retained unchanged for a later online run.
 
 Access and shutdown
 -------------------
@@ -129,17 +127,13 @@ identity entries, launch specification type (frame or thread layout, vector
 types and executor), restrictions, and tunable definitions. Launch values and
 kernel argument values are not part of it; name a problem size as an identity
 entry to keep its history apart. Strategy, exploration and selection policies, seed, budgets, history access policy,
-sampling count, and learned-model path are excluded.
+and sampling count are excluded.
 
 Automatic histories additionally store the registered candidate catalog and
 its generation state. Their fingerprint covers the declared domains and hints,
 so catalog growth preserves compatibility. Offline selection uses the restored
 measured subset without generation; see :doc:`automatic_spaces`.
 
-YAML schema 4 uses independent ``history`` and ``complete_history`` maps; the
-older ``persistence`` map is rejected. When updating an older configuration,
-use separate paths for compact and complete history. Complete-history files
-with an earlier schema require fresh measurements; renaming a file does not
-convert its schema.
-The independent policy fields do not change the supported JSON file schemas;
-see :doc:`configuration` for the combined-mode migration.
+The compact and the complete history need separate paths. A history file
+written with another file schema is not read and requires fresh measurements;
+renaming a file does not convert its schema.

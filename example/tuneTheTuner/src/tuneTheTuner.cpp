@@ -3,7 +3,7 @@
 
 #include <alpaka/alpaka.hpp>
 
-#include <tuning.hpp>
+#include <alpakaTune/alpakaTune.hpp>
 
 #include <atomic>
 #include <cstddef>

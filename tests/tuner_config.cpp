@@ -186,17 +186,21 @@ TEST_CASE("validation names the violated invariant", "[config]")
              c.history.file = "history.json";
              c.completeHistory.file = "./history.json";
          }},
-        {"TunerConfig::learnedFallback",
-         [](TunerConfig& c) { c.learnedFallback = alpakaTune::StrategyKind::exhaustive; }},
-        {"TunerConfig::learnedCandidatePoolSize must be greater than zero",
-         [](TunerConfig& c) { c.learnedCandidatePoolSize = 0u; }},
-        {"TunerConfig::learnedCandidateBatchSize must be greater than zero",
-         [](TunerConfig& c) { c.learnedCandidateBatchSize = 0u; }},
-        {"must not exceed learnedCandidatePoolSize",
+        {"TunerConfig::executionHistoryLimit must be greater than zero",
+         [](TunerConfig& c) { c.executionHistoryLimit = 0u; }},
+        {"StrategyKind::custom requires TunerConfig::customStrategy",
+         [](TunerConfig& c) { c.strategy = alpakaTune::StrategyKind::custom; }},
+        {"StrategyKind::custom requires TunerConfig::customStrategy",
+         [](TunerConfig& c) { c.useStrategy("mine", alpakaTune::StrategyFactory{}); }},
+        {"A custom strategy needs a non-empty name",
+         [](TunerConfig& c) { c.useStrategy("", [](auto const&, std::uint64_t) { return nullptr; }); }},
+        {"must not use the reserved name 'random'",
+         [](TunerConfig& c) { c.useStrategy("random", [](auto const&, std::uint64_t) { return nullptr; }); }},
+        {"TunerConfig::customStrategy is set but strategy selects 'exhaustive'",
          [](TunerConfig& c)
          {
-             c.learnedCandidatePoolSize = 4u;
-             c.learnedCandidateBatchSize = 8u;
+             c.useStrategy("mine", [](auto const&, std::uint64_t) { return nullptr; });
+             c.strategy = alpakaTune::StrategyKind::exhaustive;
          }},
         {"Invalid application-runtime budget", [](TunerConfig& c) { c.budget = alpakaTune::BudgetConfig{}; }},
         {"Invalid application-runtime budget",
@@ -263,6 +267,7 @@ tuning:
   horizon: 500
   horizon_offset_with_active_history: 0.25
   history_window_size: 12
+  execution_history_limit: 64
   revisit_admission_steepness: 8.0
   score_temperature_start: 0.5
   score_temperature_end: 0.125
@@ -293,11 +298,6 @@ complete_history:
   file: complete.json
   read: false
   write: false
-learning:
-  model: model.atml
-  fallback: random
-  candidate_pool_size: 64
-  candidate_batch_size: 16
 space:
   initial_candidates: 4
   refinement_batch_size: 2
@@ -330,6 +330,7 @@ space:
     CHECK(config.revisitAdmissionSteepness == 8.0);
     CHECK(config.scoreTemperatureStart == 0.5);
     CHECK(config.scoreTemperatureEnd == 0.125);
+    CHECK(config.executionHistoryLimit == 64u);
     CHECK(config.metric == Metric::runtime);
     CHECK(config.weightedMetric.counter == Metric::l2Misses);
     CHECK(config.weightedMetric.timeWeight == 0.25);
@@ -359,11 +360,6 @@ space:
     CHECK_FALSE(config.completeHistory.read);
     CHECK_FALSE(config.completeHistory.write);
 
-    CHECK(config.learnedModelFile == std::filesystem::path{"model.atml"});
-    CHECK(config.learnedFallback == alpakaTune::StrategyKind::random);
-    CHECK(config.learnedCandidatePoolSize == 64u);
-    CHECK(config.learnedCandidateBatchSize == 16u);
-
     CHECK(config.space.initialCandidates == 4u);
     CHECK(config.space.refinementBatchSize == 2u);
     CHECK(config.space.refinementInterval == 3u);
@@ -376,6 +372,9 @@ space:
 TEST_CASE("a minimal YAML document keeps the documented defaults", "[config][yaml]")
 {
     auto const defaults = TunerConfig{};
+    // An explicit null retains every launch record.
+    CHECK_FALSE(load("schema_version: 4\ntuning:\n  runs_per_candidate: 1\n  execution_history_limit: null\n")
+                    .executionHistoryLimit);
     auto const config = load(
         "schema_version: 4\ntuning:\n  runs_per_candidate: 3\n  random_seed: 42\n  horizon: null\n"
         "space:\n  plateau_patience: null\n");
@@ -395,7 +394,8 @@ TEST_CASE("a minimal YAML document keeps the documented defaults", "[config][yam
     CHECK(config.metric == Metric::runtime);
     CHECK(config.mannWhitneyEarlyStop);
     CHECK(config.historyWindowSize == defaults.historyWindowSize);
-    CHECK(config.learnedModelFile == defaults.learnedModelFile);
+    CHECK(config.executionHistoryLimit == defaults.executionHistoryLimit);
+    CHECK_FALSE(config.customStrategy.has_value());
     CHECK(config.space.maximumCandidates == defaults.space.maximumCandidates);
 
     auto const path = std::filesystem::temp_directory_path() / "alpakaTune-tuner-config-test.yaml";
@@ -421,13 +421,12 @@ TEST_CASE("unusable YAML paths and documents are rejected with their cause", "[c
         {"YAML queue must contain a map", base + "queue: 3\n"},
         {"YAML history must contain a map", base + "history: 3\n"},
         {"YAML complete_history must contain a map", base + "complete_history: 3\n"},
-        {"YAML learning must contain a map", base + "learning: 3\n"},
+        {"Unknown YAML key in root: bogus", base + "bogus: 3\n"},
         {"YAML space must contain a map", base + "space: 3\n"},
         {"Unknown YAML key in tuning: bogus", base + "  bogus: 1\n"},
         {"Unknown YAML key in queue: bogus", base + "queue:\n  bogus: 1\n"},
         {"Unknown YAML key in history: bogus", base + "history:\n  bogus: 1\n"},
         {"Unknown YAML key in complete_history: sample_count", base + "complete_history:\n  sample_count: 1\n"},
-        {"Unknown YAML key in learning: bogus", base + "learning:\n  bogus: 1\n"},
         {"Unknown YAML key in space: bogus", base + "space:\n  bogus: 1\n"},
         {"Unknown YAML key in tuning.budget: bogus", base + "  budget:\n    bogus: 1\n"},
         {"Unknown YAML key in weighted_metric: bogus", base + "  weighted_metric:\n    bogus: 1\n"},
@@ -441,6 +440,8 @@ TEST_CASE("unusable YAML paths and documents are rejected with their cause", "[c
         {"YAML weighted_metric must contain a map", base + "  weighted_metric: 3\n"},
         {"Unknown tuning metric: energy", base + "  metric: energy\n"},
         {"YAML tuning.strategy must be", base + "  strategy: annealing\n"},
+        {"A custom strategy cannot be selected in YAML", base + "  strategy: custom\n"},
+        {"greater than zero: execution_history_limit", base + "  execution_history_limit: 0\n"},
         {"YAML random_seed must be", base + "  random_seed: ~\n"},
         {"YAML random_seed must be", base + "  random_seed: soon\n"},
         {"Missing YAML key: runs_per_candidate", "schema_version: 4\ntuning:\n  strategy: random\n"},
@@ -453,13 +454,9 @@ TEST_CASE("unusable YAML paths and documents are rejected with their cause", "[c
          base + "  horizon: 10\n  horizon_offset_with_active_history: 1.5\n"},
         {"YAML history.file must not be empty", base + "history:\n  file: \"\"\n"},
         {"YAML complete_history.file must not be empty", base + "complete_history:\n  file: \"\"\n"},
-        {"YAML learning.model must not be empty", base + "learning:\n  model: \"\"\n"},
         {"greater than zero: sample_count", base + "history:\n  sample_count: 0\n"},
         {"greater than zero: plateau_patience", base + "space:\n  plateau_patience: 0\n"},
-        {"greater than zero: candidate_pool_size", base + "learning:\n  candidate_pool_size: 0\n"},
         // Cross-field invariants are checked after parsing.
-        {"must not exceed learnedCandidatePoolSize",
-         base + "learning:\n  candidate_pool_size: 4\n  candidate_batch_size: 8\n"},
         {"Invalid candidate-space budget", base + "space:\n  minimum_relative_improvement: 1.0\n"},
     };
     for(auto const& invalid : cases)

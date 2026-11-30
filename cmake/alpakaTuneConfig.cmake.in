@@ -48,11 +48,6 @@ if(NOT TARGET alpakaTune::alpakaTune)
     set(_alpakaTune_compile_definitions
         "ALPAKA_TUNE_HAS_JSON=${_alpakaTune_has_json};ALPAKA_TUNE_DEFAULT_CONFIG=\"${_alpakaTune_package_prefix}/@CMAKE_INSTALL_DATADIR@/alpakaTune/alpakaTune.yaml\""
     )
-    if(@alpakaTune_HAS_BUNDLED_MODEL@)
-        list(APPEND _alpakaTune_compile_definitions
-            "ALPAKA_TUNE_DEFAULT_MODEL=\"${_alpakaTune_package_prefix}/@CMAKE_INSTALL_DATADIR@/alpakaTune/models/@alpakaTune_BUNDLED_MODEL_NAME@\""
-        )
-    endif()
     set_target_properties(
         alpakaTune::alpakaTune
         PROPERTIES

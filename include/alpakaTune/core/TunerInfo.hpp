@@ -82,7 +82,11 @@ namespace alpakaTune
      */
     struct ExecutedConfiguration
     {
-        /** Zero-based position in Tuner::history(). */
+        /** Zero-based number of this launch among all launches of the tuner.
+         *
+         * Equals the position in Tuner::history() only until older records are
+         * dropped, see TunerConfig::executionHistoryLimit.
+         */
         std::size_t executionIndex{};
         /** Exact Cartesian candidate selected for the launch. */
         std::size_t candidateIndex{};
@@ -98,7 +102,7 @@ namespace alpakaTune
         mutable ConfigurationValidity valid;
     };
 
-    /** @brief Raw runtime statistics across timed launches in this process.
+    /** @brief Raw runtime statistics across the timed launches in Tuner::history().
      *
      * Unmeasured launches and restored samples are excluded. Invalidated launches
      * remain included because this describes executions, rather than winner scores.
@@ -310,10 +314,9 @@ namespace alpakaTune
         std::optional<std::size_t> bestCandidateIndex;
         /** Normalized parameters corresponding to bestCandidateIndex. */
         std::optional<ParameterConfiguration> bestConfiguration;
-        /** Learned-model activation or explicit fallback status, when applicable. */
-        std::optional<std::string> learnedStatus;
-        /** Number of residual-adapter fits completed by learned hybrid. */
-        std::size_t learnedAdapterUpdateCount{};
+        /** Diagnostic text of the strategy, when it reports one through
+         * ParameterStrategy::status(). */
+        std::optional<std::string> strategyStatus;
         /** First-time candidates accepted by shared admission policy. */
         std::size_t unseenAcceptedCount{};
         /** Previously measured candidates readmitted in adaptive mode. */
@@ -355,10 +358,8 @@ namespace alpakaTune
         bool tuningComplete{};
         /** Whether this tuner was restored from compatible persistence. */
         bool loadedFromCache{};
-        /** Learned-model activation or fallback status, when applicable. */
-        std::optional<std::string> learnedStatus;
-        /** Residual-adapter fit count after the launch. */
-        std::size_t learnedAdapterUpdateCount{};
+        /** Diagnostic text of the strategy after the launch, when it reports one. */
+        std::optional<std::string> strategyStatus;
     };
 
 } // namespace alpakaTune

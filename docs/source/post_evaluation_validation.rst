@@ -19,11 +19,20 @@ strategy proposal. Set its shared ``valid`` flag from the application result:
    auto& executed = tuner.lastConfig();
    executed.valid = relativeError(result, reference) <= maximumError;
 
-``history()`` is an in-process, execution-ordered span of all successfully
-submitted launches. Every entry contains ``executionIndex``, ``candidateIndex``,
-the normalized ``configuration``, an optional measured runtime, and ``valid``.
-Entries for the same candidate share one validity state, so invalidating any of
-them invalidates that candidate.
+``history()`` is an in-process, execution-ordered span of the most recent
+successfully submitted launches. Every entry contains ``executionIndex``,
+``candidateIndex``, the normalized ``configuration``, an optional measured
+runtime, and ``valid``. Entries for the same candidate share one validity
+state, so invalidating any of them invalidates that candidate.
+
+The record is bounded so that a tuner in a long-running application does not
+grow: at least the last ``execution_history_limit`` launches (1024 by default)
+are retained, and older entries are dropped. ``launchCount()`` reports the
+number of launches and ``executionIndex`` the number of one launch,
+independent of how many entries remain. Set
+``TunerConfig::executionHistoryLimit`` to ``std::nullopt`` (YAML ``null``) to
+keep every launch. The reference returned by ``lastConfig()`` and the span
+returned by ``history()`` are valid until the next enqueue.
 
 The application may revise the flag until the next enqueue. Before selecting
 the next launch, the tuner consumes false flags and makes the invalidation
@@ -35,8 +44,8 @@ permanent for that tuner:
 * compact persistence omits it, while complete persistence retains its samples
   with the user-invalidation bitmap for diagnostics.
 
-The execution record remains in ``history()`` as an audit of work that really
-ran. A failed launch does not create an entry. Terminal fast-path replays do
+The execution record remains in ``history()``, within its limit, as an audit of
+work that really ran. A failed launch does not create an entry. Terminal fast-path replays do
 create entries, although they still do not add timing samples or update the
 tracked execution budget.
 

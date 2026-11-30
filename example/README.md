@@ -1,11 +1,31 @@
 # Running the tuning examples
 
-For a completed FP32 GEMM optimization case, see [compiled matmul winners](matmul/README.md).
-It provides a direct library call, the original baseline, selected configurations,
-and measured GPU and CPU comparisons, including strict FP32 cuBLAS.
+Build the examples together with the library and run one of them:
 
-The [heat-equation tuning showcase](heatEquation/README.md) exports compiled
-stencil winners and includes CPU/GPU runtime and hierarchical roofline comparisons.
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DalpakaTune_BUILD_EXAMPLES=ON
+cmake --build build --target alpakaTune_vectorAdd
+build/example/vectorAdd/alpakaTune_vectorAdd
+```
+
+Each program visits every backend that alpaka enabled in the build. `--backend api:deviceKind` and
+`--executor name` restrict a run to one of them, for example `--backend cuda:nvidiaGpu --executor gpuCuda`.
+
+| Example | What it tunes |
+| --- | --- |
+| [vectorAdd](vectorAdd) | Frame count and frame extent of a vector addition; the smallest tuned program. |
+| [boundaryIter](boundaryIter), [grayScale](grayScale/README.md), [randomInit](randomInit) | Frame count and frame extent of other one-kernel workloads. |
+| [scan](scan/README.md) | Launch shapes of several kernels and a choice between kernel types. |
+| [matrixMultiplication](matrixMultiplication/README.md) | Six parameters of a blocked matrix product, most of them compile-time values. |
+| [heatEquation2D](heatEquation2D), [nBody](nBody/README.md) | A tile extent chosen among compiled alternatives inside a time-stepping simulation. |
+| [postEvaluation](postEvaluation) | A term count whose results the application validates after each launch. |
+| [adaptivePi](adaptivePi/README.md) | Accuracy under a runtime limit, or runtime under an accuracy limit, with an application-defined metric. |
+| [tuneTheTuner](tuneTheTuner) | Queue and strategy settings of an inner tuner, tuned by an outer one. |
+| [tutorial](tutorial/README.md) | The steps of the alpaka tutorial; steps 05 to 07 launch their kernels through a tuner. |
+| [heatEquation](heatEquation/README.md) | A showcase that exports compiled stencil winners, with CPU and GPU runtime and roofline comparisons. |
+| [matmul](matmul/README.md) | A completed FP32 GEMM optimization: the configurations a tuning run selected, compiled into a library call and compared with the baseline and cuBLAS. It contains no tuner. |
+
+`alpaka-ls` and `vendorApi` are alpaka programs ported without changes; they contain no tuner.
 
 alpakaTune is a library inside these applications; it does not own their main
 loop. Every application decides independently how often its kernel is needed.
@@ -22,9 +42,9 @@ for (std::size_t runs = 0u; runs < minimumExecutions || !tuner.completed(); ++ru
     tuner.enqueue(queue, frameSpec, Kernel{}, args...);
 ```
 
-Every example follows this shape: the tunables are written inline in
-`makeTuner`, the remaining arguments restrict the tuning context, and the kernel
-and its arguments are passed to `enqueue` exactly as to an alpaka queue.
+The tunables are given to `makeTuner`, the remaining arguments restrict the
+tuning context, and the kernel and its arguments are passed to `enqueue`
+exactly as to an alpaka queue.
 
 This loop runs at least 50,000 launches and continues until the tuning-policy
 goal is reached. In your application, use the loop required by your workload:

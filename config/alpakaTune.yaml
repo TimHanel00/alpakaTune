@@ -7,7 +7,7 @@ tuning:
   # Fixed selection after exploration completes may opt into a production
   # path with no timing events, observations, or history bookkeeping.
   replay_fast_path: false
-  # exhaustive, random, simulated_annealing, bayesian_optimization, or learned_hybrid
+  # exhaustive, random, simulated_annealing, or bayesian_optimization
   strategy: exhaustive
   random_seed: 0
   # Hard cap; a record may retire earlier when its CI criterion is met or if it was retired by the Mann Whitney U test
@@ -37,6 +37,8 @@ tuning:
   # maximum_retired_configurations: 100000
   # Retain a rolling window per configuration independently of revisit count.
   history_window_size: 10
+  # Launch records kept for Tuner::history(); null keeps every launch.
+  execution_history_limit: 1024
   revisit_admission_steepness: 16
   score_temperature_start: 0.25
   score_temperature_end: 0.05
@@ -61,10 +63,3 @@ complete_history:
   file: .alpakaTune/complete-history.json
   read: true
   write: true
-learning:
-  # learned_hybrid uses the bundled model when model is omitted.
-  fallback: random
-  # Bound native model inference and candidate metadata independently of the
-  # full Cartesian tuning-space size.
-  candidate_pool_size: 4096
-  candidate_batch_size: 256

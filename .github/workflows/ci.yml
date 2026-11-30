@@ -107,6 +107,8 @@ jobs:
           # Optional metrics integration; PAPI-free timing and counter-enabled builds.
           - { compiler: gcc, version: "13", cuda: "no", hip: "no", container: "ubuntu:24.04", metrics: "on", papi: "off" }
           - { compiler: gcc, version: "13", cuda: "no", hip: "no", container: "ubuntu:24.04", metrics: "on", papi: "on" }
+          # saved histories and the JSON dependency compiled out
+          - { compiler: gcc, version: "13", cuda: "no", hip: "no", container: "ubuntu:24.04", persistence: "off" }
           # tbb backend on
           - { compiler: gcc, version: "13", cuda: "no", hip: "no", container: "ubuntu:24.04", tbb: "on" }
           # also install the build and consume it through find_package(alpakaTune)
@@ -299,6 +301,7 @@ jobs:
                 ${{ matrix.config.metrics == 'on' && '-DalpakaTune_DEP_METRICS=ON' || '' }} \
                 ${{ matrix.config.clang_tidy == 'on' && '-DalpakaTune_CLANG_TIDY=ON' || '' }} \
                 ${{ matrix.config.install == 'on' && '-DalpakaTune_INSTALL_TEST=ON' || '' }} \
+                ${{ matrix.config.persistence == 'off' && '-DalpakaTune_ENABLE_PERSISTENCE=OFF' || '' }} \
                 ${{ matrix.config.papi == 'off' && '-DalpakaMetrics_DEP_PAPI=OFF' || '' }} \
                 ${{ matrix.config.papi == 'on' && '-DalpakaMetrics_DEP_PAPI=ON' || '' }} \
                 ${{ matrix.config.sanitizer == 'asan' && '-Dalpaka_ASAN=ON' || '' }} \

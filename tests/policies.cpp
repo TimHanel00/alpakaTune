@@ -7,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <array>
 #include <cstddef>
@@ -173,7 +174,7 @@ TEST_CASE("exploration completion and selection are independent", "[policies]")
     std::filesystem::remove(path);
 }
 
-TEST_CASE("policy YAML validates independent axes and migration", "[policies]")
+TEST_CASE("policy YAML validates independent axes and the schema version", "[policies]")
 {
     auto const path = std::filesystem::temp_directory_path() / "alpakaTune-policy-yaml.yaml";
     auto load = [&](std::string const& yaml)
@@ -201,13 +202,9 @@ TEST_CASE("policy YAML validates independent axes and migration", "[policies]")
     }
     for(auto const version : {1, 2, 3})
         CHECK_THROWS_WITH(
-            load("schema_version: " + std::to_string(version) + "\ntuning:\n  mode: online_fixed\n"),
-            "Unsupported alpakaTune YAML schema_version; migrate to "
-            "schema_version: 4 with tuning.exploration and "
-            "tuning.selection instead of tuning.mode.");
-    CHECK_THROWS(load(
-        "schema_version: 4\ntuning:\n  mode: online_fixed\n  "
-        "runs_per_candidate: 1\n"));
+            load("schema_version: " + std::to_string(version) + "\ntuning:\n  runs_per_candidate: 1\n"),
+            Catch::Matchers::ContainsSubstring("Unsupported alpakaTune YAML schema_version " + std::to_string(version))
+                && Catch::Matchers::ContainsSubstring("this version reads schema_version: 4"));
     for(auto const field :
         {"exploration: invalid",
          "selection: invalid",
@@ -294,7 +291,7 @@ TEST_CASE("timed known configurations survive a process boundary", "[policy-proc
 #endif
 
 #if ALPAKA_TUNE_HAS_JSON
-TEST_CASE("offline adaptation preserves saved learned state without inference", "[policy-process]")
+TEST_CASE("offline replay preserves the saved state of its strategy", "[policy-process]")
 {
     auto const* phase = std::getenv("ALPAKA_TUNE_POLICY_PROCESS");
     if(!phase || std::string{phase} != "replay")
@@ -302,29 +299,17 @@ TEST_CASE("offline adaptation preserves saved learned state without inference", 
     auto const compact = GENERATE(false, true);
     auto const source
         = std::filesystem::path{compact ? "policy-process-compact.json" : "policy-process-complete.json"};
-    auto const target
-        = std::filesystem::path{compact ? "policy-adapter-compact.json" : "policy-adapter-complete.json"};
-    auto const model = std::filesystem::path{"policy-unused-model.atml"};
-    {
-        std::ofstream output{model};
-        output << "Known reuse must not run model inference.";
-    }
-    auto const digest = alpakaTune::detail::fileFingerprint(model);
+    auto const target = std::filesystem::path{compact ? "policy-state-compact.json" : "policy-state-complete.json"};
     auto saved = nlohmann::json{};
     {
         std::ifstream input{source};
         input >> saved;
     }
-    auto adapter = nlohmann::json{
-        {"state_version", 1},
-        {"coefficients", {1.0, 2.0}},
-        {"observations_since_update", 2},
-        {"update_count", 4},
-        {"observations", nlohmann::json::array()}};
+    auto const strategyState = nlohmann::json{{"strategy", "stateful"}, {"state", "learned in an earlier run"}};
     for(auto& [key, context] : saved["contexts"].items())
     {
         static_cast<void>(key);
-        // Legacy policy metadata must not invalidate compatible measurements.
+        // Metadata is descriptive: missing or unknown entries must not invalidate compatible measurements.
         if(!compact)
         {
             context["metadata"].erase("exploration");
@@ -332,13 +317,7 @@ TEST_CASE("offline adaptation preserves saved learned state without inference", 
             context["metadata"]["mode"] = "online_fixed";
             context.erase("exploration_complete");
         }
-        if(compact)
-        {
-            context["adapter"] = adapter;
-            context["adapter"]["model_digest"] = digest;
-        }
-        else
-            context["learning"] = {{"status", "active"}, {"model_digest", digest}, {"residual_adapter", adapter}};
+        context["strategy_state"] = strategyState;
     }
     {
         std::ofstream output{target};
@@ -353,11 +332,18 @@ TEST_CASE("offline adaptation preserves saved learned state without inference", 
     auto output = alpaka::onHost::allocLike(device, host);
     auto const frame = alpaka::onHost::FrameSpec{Index{1u}, Index{1u}, alpaka::exec::cpuSerial};
     auto const tunables = alpakaTune::TunableBundle{choice(alpakaTune::RVals{0, 1, 2, 3})};
+    auto constructed = false;
     {
         auto config = alpakaTune::TunerConfig{};
         config.exploration = alpakaTune::ExplorationPolicy::offline;
-        config.strategy = alpakaTune::StrategyKind::learnedHybrid;
-        config.learnedModelFile = model;
+        // Offline replay proposes nothing, so it must not construct the strategy.
+        config.useStrategy(
+            "stateful",
+            [&constructed](alpakaTune::TuningProblem const&, std::uint64_t)
+            {
+                constructed = true;
+                return std::unique_ptr<alpakaTune::ParameterStrategy>{};
+            });
         if(compact)
             config.history.file = target;
         else
@@ -368,10 +354,12 @@ TEST_CASE("offline adaptation preserves saved learned state without inference", 
             frame,
             alpaka::KernelBundle{WriteChoice{}, output.getMdSpan(), alpakaTune::markTunable(choice)});
         CHECK(observation.measured);
-        CHECK_FALSE(observation.learnedStatus.has_value());
+        CHECK_FALSE(observation.strategyStatus.has_value());
+        CHECK(tuner.strategy() == nullptr);
         CHECK(tuner.loadedFromCache());
         CHECK(tuner.completed());
     }
+    CHECK_FALSE(constructed);
     auto restored = nlohmann::json{};
     {
         std::ifstream input{target};
@@ -380,12 +368,8 @@ TEST_CASE("offline adaptation preserves saved learned state without inference", 
     for(auto const& [key, context] : restored["contexts"].items())
     {
         static_cast<void>(key);
-        auto actual = compact ? context.at("adapter") : context.at("learning").at("residual_adapter");
-        if(compact)
-            actual.erase("model_digest");
-        CHECK(actual == adapter);
+        CHECK(context.at("strategy_state") == strategyState);
     }
     std::filesystem::remove(target);
-    std::filesystem::remove(model);
 }
 #endif

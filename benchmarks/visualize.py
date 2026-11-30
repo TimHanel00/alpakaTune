@@ -25,7 +25,6 @@ STRATEGY_LABELS = {
     "random": "Random",
     "simulated_annealing": "Simulated annealing",
     "bayesian_optimization": "Bayesian optimization",
-    "learned_hybrid": "Learned hybrid",
 }
 
 BASELINE_STYLES = {

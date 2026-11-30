@@ -1,7 +1,7 @@
 # Tuning strategy benchmark
 
 The benchmark runs every example containing an alpakaTune context with the
-four model-free strategies by default. Each example/strategy pair uses an
+four tuning strategies by default. Each example/strategy pair uses an
 isolated tuner configuration with `exploration: online`, `selection: fixed`,
 and its own history. The examples control their application loops, with a
 50000-launch default for tuning collection.
@@ -39,29 +39,6 @@ python3 benchmarks/run.py --exclude-examples nBody grayScale
 
 When both options are present, exclusions are applied after inclusions.
 
-The learned strategy is opt-in. Model comparisons require active inference;
-the runner rejects results collected with the random fallback.
-Supply a readable model artifact whenever
-`learned_hybrid` is selected:
-
-```bash
-python3 benchmarks/run.py \
-  --strategies exhaustive random simulated_annealing bayesian_optimization learned_hybrid \
-  --model /absolute/path/to/model.atml \
-  --learned-candidate-pool-size 4096 \
-  --learned-candidate-batch-size 256 \
-  --backend cuda:nvidiaGpu --executor gpuCuda
-```
-
-The runner resolves the model to an absolute path and injects `learning.model`
-only into the learned pair's generated YAML. `benchmark.json` and the learned
-pair's `run.json` record its SHA-256 provenance digest and the runtime-compatible
-64-bit FNV-1a digest. A learned pair succeeds only when every persisted context
-reports `learning.status: active`, `artifact_load_status: available`, and the
-expected runtime digest. A missing or fallback model therefore fails the run.
-The optional pool and batch flags are written only into learned configurations;
-use them to bound the candidate pool and inference batch size.
-
 By default results are written below
 `benchmarks/results/<UTC-run-id>/<example>/<strategy>/`. Every pair contains
 the generated tuner configuration, persistent history, stdout/stderr logs, and `run.json`
@@ -96,10 +73,10 @@ contains per-context `history_diagnostics`, and the runner prints a warning
 with the measured/legal candidate ratio whenever exhaustive collection is
 capped or an example exits before its tuner completes.
 
-## Full-coverage training data
+## Full-coverage data
 
 Use `--full-coverage` to collect an unbiased, complete exhaustive runtime
-surface for model training:
+surface:
 
 ```bash
 python3 benchmarks/run.py \

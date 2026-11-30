@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include ALPAKA_TUNE_HEAT_WINNERS_HEADER
-#include <alpakaTune/BackendSelection.hpp>
+#include "example/BackendSelection.hpp"
+
 #include <alpakaTune/alpakaTune.hpp>
 #include <example/heatEquation/StencilVariants.hpp>
 #include <heatEquation2D/src/BoundaryKernel.hpp>
@@ -985,7 +986,7 @@ int main(int argc, char** argv)
     using namespace alpakaTune::benchmarks::heatEquation;
     try
     {
-        if(!alpakaTune::consumeBackendOptions(argc, argv))
+        if(!alpakaTune::example::consumeBackendOptions(argc, argv))
             return EXIT_FAILURE;
         auto const options = parseOptions(argc, argv);
         Output output{options};
@@ -993,7 +994,7 @@ int main(int argc, char** argv)
         alpaka::onHost::executeForEach(
             [&](alpaka::concepts::BackendSpec auto backend)
             {
-                if(alpakaTune::backendSelected(backend))
+                if(alpakaTune::example::backendSelected(backend))
                 {
                     auto selector = alpaka::onHost::makeDeviceSelector(alpaka::onHost::DeviceSpec{backend});
                     if(!selector.isAvailable())
