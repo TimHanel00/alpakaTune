@@ -193,15 +193,17 @@ TEST_CASE("validation names the violated invariant", "[config]")
         {"StrategyKind::custom requires TunerConfig::customStrategy",
          [](TunerConfig& c) { c.useStrategy("mine", alpakaTune::StrategyFactory{}); }},
         {"A custom strategy needs a non-empty name",
-         [](TunerConfig& c) { c.useStrategy("", [](auto const&, std::uint64_t) { return nullptr; }); }},
+         [](TunerConfig& c) { c.useStrategy("", [](auto const&) { return nullptr; }); }},
         {"must not use the reserved name 'random'",
-         [](TunerConfig& c) { c.useStrategy("random", [](auto const&, std::uint64_t) { return nullptr; }); }},
+         [](TunerConfig& c) { c.useStrategy("random", [](auto const&) { return nullptr; }); }},
         {"TunerConfig::customStrategy is set but strategy selects 'exhaustive'",
          [](TunerConfig& c)
          {
-             c.useStrategy("mine", [](auto const&, std::uint64_t) { return nullptr; });
+             c.useStrategy("mine", [](auto const&) { return nullptr; });
              c.strategy = alpakaTune::StrategyKind::exhaustive;
          }},
+        {"Strategy option 'model' is set, but the built-in strategy 'exhaustive' takes no options",
+         [](TunerConfig& c) { c.strategyOptions["model"] = "a.bin"; }},
         {"Invalid application-runtime budget", [](TunerConfig& c) { c.budget = alpakaTune::BudgetConfig{}; }},
         {"Invalid application-runtime budget",
          [](TunerConfig& c)
@@ -439,8 +441,10 @@ TEST_CASE("unusable YAML paths and documents are rejected with their cause", "[c
          base + "  budget:\n    expected_launches: 10\n    payback_multiplier: 0\n"},
         {"YAML weighted_metric must contain a map", base + "  weighted_metric: 3\n"},
         {"Unknown tuning metric: energy", base + "  metric: energy\n"},
-        {"YAML tuning.strategy must be", base + "  strategy: annealing\n"},
-        {"A custom strategy cannot be selected in YAML", base + "  strategy: custom\n"},
+        {"YAML tuning.strategy 'annealing' is not", base + "  strategy: annealing\n"},
+        {"no strategy of that name was registered", base + "  strategy: custom\n"},
+        {"YAML tuning.strategy_options must contain a map", base + "  strategy_options: 3\n"},
+        {"takes no options", base + "  strategy_options:\n    model: a.bin\n"},
         {"greater than zero: execution_history_limit", base + "  execution_history_limit: 0\n"},
         {"YAML random_seed must be", base + "  random_seed: ~\n"},
         {"YAML random_seed must be", base + "  random_seed: soon\n"},

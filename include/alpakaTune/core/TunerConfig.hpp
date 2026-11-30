@@ -245,6 +245,9 @@ namespace alpakaTune
         /** Application-defined algorithm used when strategy is StrategyKind::custom.
          * Set both members with useStrategy(). */
         std::optional<CustomStrategy> customStrategy;
+        /** Settings handed to the factory of a custom strategy; built-in strategies
+         * take none. */
+        StrategyOptions strategyOptions;
         /** Objective minimized by built-in measurement. Metrics other than runtime
          * measure through alpakaMetrics and need the alpakaTune::metrics component.
          */
@@ -271,11 +274,13 @@ namespace alpakaTune
          * by ParameterStrategy::saveState() is restored only under the same name.
          * @param make constructs the strategy of each tuner created from this
          * configuration.
+         * @param options settings handed to @p make; they replace strategyOptions.
          */
-        void useStrategy(std::string name, StrategyFactory make)
+        void useStrategy(std::string name, StrategyFactory make, StrategyOptions options = {})
         {
             strategy = StrategyKind::custom;
             customStrategy = CustomStrategy{.name = std::move(name), .make = std::move(make)};
+            strategyOptions = std::move(options);
         }
 
         /** @brief Name of the selected strategy as stored in histories. */
@@ -401,6 +406,7 @@ namespace alpakaTune
                  "adaptive_probe_interval",
                  "replay_fast_path",
                  "strategy",
+                 "strategy_options",
                  "metric",
                  "weighted_metric",
                  "random_seed",
@@ -479,7 +485,22 @@ namespace alpakaTune
                     defaults.queue->maxConsecutiveRuns = queue["max_consecutive_runs"].as<std::size_t>();
             }
             auto const strategy = tuning["strategy"] ? tuning["strategy"].as<std::string>() : "exhaustive";
-            defaults.strategy = strategyFromName(strategy);
+            if(auto registered = registeredStrategy(strategy))
+                defaults.useStrategy(strategy, std::move(registered));
+            else
+                defaults.strategy = strategyFromName(strategy);
+            if(auto const options = tuning["strategy_options"]; options)
+            {
+                if(!options.IsMap())
+                    throw std::runtime_error{"YAML tuning.strategy_options must contain a map."};
+                for(auto const& option : options)
+                {
+                    auto const key = option.first.as<std::string>();
+                    if(!option.second.IsScalar())
+                        throw std::runtime_error{"YAML tuning.strategy_options." + key + " must be a single value."};
+                    defaults.strategyOptions.insert_or_assign(key, option.second.as<std::string>());
+                }
+            }
             if(tuning["metric"])
                 defaults.metric = metricFromName(tuning["metric"].as<std::string>());
             if(auto const weighted = tuning["weighted_metric"])
@@ -785,20 +806,18 @@ namespace alpakaTune
                                             "with TunerConfig::useStrategy()."};
             if(customStrategy->name.empty())
                 throw std::invalid_argument{"A custom strategy needs a non-empty name."};
-            for(auto builtIn :
-                {StrategyKind::exhaustive,
-                 StrategyKind::random,
-                 StrategyKind::simulatedAnnealing,
-                 StrategyKind::bayesianOptimization,
-                 StrategyKind::custom})
-                if(customStrategy->name == strategyName(builtIn))
-                    throw std::invalid_argument{
-                        "A custom strategy must not use the reserved name '" + customStrategy->name + "'."};
+            if(detail::isReservedStrategyName(customStrategy->name))
+                throw std::invalid_argument{
+                    "A custom strategy must not use the reserved name '" + customStrategy->name + "'."};
         }
         else if(customStrategy)
             throw std::invalid_argument{
                 "TunerConfig::customStrategy is set but strategy selects '" + std::string{strategyName(strategy)}
                 + "'; select it with TunerConfig::useStrategy()."};
+        if(strategy != StrategyKind::custom && !strategyOptions.empty())
+            throw std::invalid_argument{
+                "Strategy option '" + strategyOptions.begin()->first + "' is set, but the built-in strategy '"
+                + std::string{strategyName(strategy)} + "' takes no options."};
     }
 
     inline auto TunerConfig::fromYaml(std::filesystem::path path) -> TunerConfig

@@ -132,9 +132,15 @@ Custom strategies
 -----------------
 
 A custom strategy derives from ``alpakaTune::ParameterStrategy`` and implements
-``recommend(StrategyContext const&)``; every other member is optional. Select
-it in code with ``TunerConfig::useStrategy(name, factory)``. YAML cannot name a
-custom strategy, because it is an object of your program.
+``recommend(StrategyContext const&)``; every other member is optional. There
+are two ways to select it:
+
+* ``alpakaTune::registerStrategy(name, factory)`` makes it selectable by name
+  in YAML, exactly like a built-in strategy. Register before the YAML file is
+  loaded, that is before the first ``makeTuner`` or ``tunerConfig`` call that
+  reads it.
+* ``TunerConfig::useStrategy(name, factory, options)`` selects it in code and
+  needs no registration.
 
 .. literalinclude:: ../examples/custom_strategy/main.cpp
    :language: cpp
@@ -142,17 +148,29 @@ custom strategy, because it is an object of your program.
    :end-before: [select-end]
    :dedent: 4
 
-The tuner calls the factory once per tuner, at its first launch, when the
-launch types are known. It passes two arguments:
+A YAML file names the registered strategy and passes it settings:
 
-* a ``TuningProblem`` that describes the task: kernel and launch-specification
-  type names, the context entries given to ``makeTuner``, a ``workloadId`` that
-  is independent of the device, the device's hardware limits as reported by
-  alpaka, and one ``TuningDimension`` per normalized parameter with its name,
-  kind (runtime, compile-time, launch or categorical), number of choices and,
-  where the choices are numeric, their values;
-* the seed described above. A strategy that draws all random decisions from it
-  keeps the run reproducible.
+.. literalinclude:: ../examples/custom_strategy/hill_climb.yaml
+   :language: yaml
+
+``strategy_options`` is a map of single values that the tuner hands to the
+factory unchanged, as text; a model path or a search depth belongs here.
+Built-in strategies take no options, so the map is an error with one of them.
+The options are also recorded in the complete history.
+
+The tuner calls the factory once per tuner, at its first launch, when the
+launch types are known. The ``StrategySetup`` it receives contains:
+
+* ``problem``, a ``TuningProblem`` that describes the task: kernel and
+  launch-specification type names, the context entries given to ``makeTuner``,
+  a ``workloadId`` that is independent of the device, the device's hardware
+  limits as reported by alpaka, and one ``TuningDimension`` per normalized
+  parameter with its name, kind (runtime, compile-time, launch or
+  categorical), number of choices and, where the choices are numeric, their
+  values;
+* ``seed``, the seed described above. A strategy that draws all random
+  decisions from it keeps the run reproducible;
+* ``options``, the settings from ``strategy_options``.
 
 The complete strategy of this example measures the neighbours of the best
 configuration it has found:

@@ -14,9 +14,10 @@ First release of alpakaTune, a header-only C++20 library for tuning launch shape
 - Runtime (`RVals`), compile-time (`CVals`, `CTypes`) and automatically generated candidates, including launch
   shapes derived from a `FrameSpec`.
 - Exhaustive, random, simulated-annealing and Bayesian-optimization search strategies.
-- Application-defined strategies: derive from `ParameterStrategy` and select the strategy with
-  `TunerConfig::useStrategy`. A strategy receives a description of the tuning problem, can save state with the
-  history and reports a status through `TunerInfo`.
+- Application-defined strategies: derive from `ParameterStrategy`, then select the strategy in code with
+  `TunerConfig::useStrategy` or register it with `registerStrategy` to name it in YAML. A strategy receives a
+  description of the tuning problem and its own `strategy_options`, can save state with the history and reports a
+  status through `TunerInfo`.
 - Independent exploration (online, offline) and selection (adaptive, fixed) policies, configured in YAML or in code.
 - Persistent JSON histories for replaying or adapting saved measurements in later runs.
 - Application-defined metrics, and optional counter-based metrics through alpakaMetrics (experimental).
