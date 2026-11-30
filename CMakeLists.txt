@@ -37,6 +37,11 @@ option(alpakaTune_INSTALL_TEST "Test that an installed alpakaTune is usable thro
 # A project that consumes alpakaTune through FetchContent or add_subdirectory does not install it by default.
 option(alpakaTune_INSTALL "Generate install rules for alpakaTune" ${PROJECT_IS_TOP_LEVEL})
 option(alpakaTune_ENABLE_PERSISTENCE "Enable JSON persistent histories" ON)
+set(alpakaTune_BUNDLED_MODEL
+    "${CMAKE_CURRENT_SOURCE_DIR}/models/alpakaTune-default.atml"
+    CACHE FILEPATH
+    "Approved learned-hybrid model artifact bundled with alpakaTune"
+)
 
 option(alpakaTune_DEP_METRICS "Enable optional alpakaMetrics integration" OFF)
 include(cmake/Dependencies.cmake)
@@ -99,6 +104,19 @@ target_compile_definitions(
     INTERFACE ALPAKA_TUNE_DEFAULT_CONFIG="${CMAKE_CURRENT_SOURCE_DIR}/config/alpakaTune.yaml"
 )
 
+if(EXISTS "${alpakaTune_BUNDLED_MODEL}")
+    file(SIZE "${alpakaTune_BUNDLED_MODEL}" alpakaTune_BUNDLED_MODEL_SIZE)
+    if(alpakaTune_BUNDLED_MODEL_SIZE GREATER 5242880)
+        message(FATAL_ERROR "The bundled alpakaTune model must not exceed 5 MiB")
+    endif()
+    get_filename_component(alpakaTune_BUNDLED_MODEL_NAME "${alpakaTune_BUNDLED_MODEL}" NAME)
+    set(alpakaTune_HAS_BUNDLED_MODEL ON)
+    target_compile_definitions(alpakaTune INTERFACE ALPAKA_TUNE_DEFAULT_MODEL="${alpakaTune_BUNDLED_MODEL}")
+else()
+    set(alpakaTune_HAS_BUNDLED_MODEL OFF)
+    set(alpakaTune_BUNDLED_MODEL_NAME "")
+endif()
+
 if(alpakaTune_ENABLE_PERSISTENCE)
     target_link_libraries(alpakaTune INTERFACE nlohmann_json::nlohmann_json)
     target_compile_definitions(alpakaTune INTERFACE ALPAKA_TUNE_HAS_JSON=1)
@@ -117,6 +135,12 @@ endif()
 if(alpakaTune_INSTALL)
     install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
     install(FILES config/alpakaTune.yaml DESTINATION ${CMAKE_INSTALL_DATADIR}/alpakaTune)
+    if(alpakaTune_HAS_BUNDLED_MODEL)
+        install(FILES "${alpakaTune_BUNDLED_MODEL}" DESTINATION ${CMAKE_INSTALL_DATADIR}/alpakaTune/models)
+        if(EXISTS "${alpakaTune_BUNDLED_MODEL}.json")
+            install(FILES "${alpakaTune_BUNDLED_MODEL}.json" DESTINATION ${CMAKE_INSTALL_DATADIR}/alpakaTune/models)
+        endif()
+    endif()
     configure_package_config_file(
         cmake/alpakaTuneConfig.cmake.in
         ${CMAKE_CURRENT_BINARY_DIR}/alpakaTuneConfig.cmake

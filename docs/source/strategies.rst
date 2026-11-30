@@ -110,6 +110,34 @@ lower-confidence-bound proposal. For automatic spaces, built-in strategies
 select registered candidate IDs and incorporate newly generated catalog entries;
 ``exhaustive`` covers the current catalog, which may trigger further generation.
 
+``learned_hybrid`` loads a compact offline-trained candidate ranker and scores
+a bounded, deterministically sampled candidate pool in batches. It reserves
+part of its recommendations for diverse or uncertain points. The shared model
+remains frozen while a small residual adapter learns from retired measurements
+in the current context and re-sorts only the active pool. The adapter is saved
+with the history and restored only for the exact same model file.
+
+The strategy is an add-on built on the interface described under
+:ref:`custom-strategies`; including ``<alpakaTune/alpakaTune.hpp>`` registers
+it. It reads these ``strategy_options``:
+
+.. code-block:: yaml
+
+   tuning:
+     strategy: learned_hybrid
+     strategy_options:
+       model: /path/to/model.atml
+       candidate_pool_size: 4096
+       candidate_batch_size: 256
+
+Without ``model`` the model bundled with your installation is used. When no
+model can be loaded, or it does not fit the tuning problem, the strategy
+proposes random candidates and says so in ``TunerInfo::strategyStatus``, for
+example ``fallback_artifact_unavailable``; with a working model the status is
+``active``. To train a model, use the separate `alpakaTune-ml
+<https://github.com/TimHanel00/alpakaTune-ml>`_ repository. Automatic spaces
+require a model with feature schema 2; schema 1 serves manual spaces.
+
 Select one in YAML:
 
 .. code-block:: yaml

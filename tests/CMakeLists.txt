@@ -66,6 +66,19 @@ target_link_libraries(alpakaTune_strategy_tests PRIVATE alpakaTune::alpakaTune)
 alpaka_finalize(alpakaTune_strategy_tests)
 add_test(NAME alpakaTune_strategy_tests COMMAND alpakaTune_strategy_tests)
 
+# The synthetic model artifacts of this test carry JSON metadata.
+if(alpakaTune_ENABLE_PERSISTENCE)
+    add_executable(alpakaTune_learned_hybrid_tests learned_hybrid_strategy.cpp)
+    target_link_libraries(alpakaTune_learned_hybrid_tests PRIVATE alpakaTune::alpakaTune)
+    alpaka_finalize(alpakaTune_learned_hybrid_tests)
+    add_test(NAME alpakaTune_learned_hybrid_tests COMMAND alpakaTune_learned_hybrid_tests)
+endif()
+
+add_executable(alpakaTune_learned_hybrid_tuner_tests learned_hybrid_tuner.cpp)
+target_link_libraries(alpakaTune_learned_hybrid_tuner_tests PRIVATE alpakaTune::alpakaTune Catch2::Catch2WithMain)
+alpaka_finalize(alpakaTune_learned_hybrid_tuner_tests)
+add_test(NAME alpakaTune_learned_hybrid_tuner_tests COMMAND alpakaTune_learned_hybrid_tuner_tests)
+
 add_executable(alpakaTune_runtime_history_tests runtime_history.cpp)
 target_link_libraries(alpakaTune_runtime_history_tests PRIVATE alpakaTune::alpakaTune)
 alpaka_finalize(alpakaTune_runtime_history_tests)
