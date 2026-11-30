@@ -2827,7 +2827,11 @@ namespace alpakaTune
                 expandSpace();
             auto const selectedStrategy = m_defaults.selectedStrategyName();
             m_strategy = m_defaults.strategy == StrategyKind::custom
-                             ? m_defaults.customStrategy->make(tuningProblem(), m_effectiveRandomSeed)
+                             ? m_defaults.customStrategy->make(
+                                   StrategySetup{
+                                       .problem = tuningProblem(),
+                                       .seed = m_effectiveRandomSeed,
+                                       .options = m_defaults.strategyOptions})
                              : makeParameterStrategy(m_defaults.strategy, m_effectiveRandomSeed);
             if(!m_strategy)
                 throw std::invalid_argument{
@@ -4913,6 +4917,7 @@ namespace alpakaTune
                    {"exploration", std::string{explorationPolicyName(m_defaults.exploration)}},
                    {"selection", std::string{selectionPolicyName(m_defaults.selection)}},
                    {"strategy", m_defaults.selectedStrategyName()},
+                   {"strategy_options", m_defaults.strategyOptions},
                    {"problem", serializedTuningProblem()}};
             cache["exploration_complete"] = m_explorationComplete;
             cache["policy"]

@@ -7,12 +7,15 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace alpakaTune
@@ -77,7 +80,7 @@ namespace alpakaTune
         random, ///< Seeded uniform proposals.
         simulatedAnnealing, ///< Seeded local proposals with cooling acceptance.
         bayesianOptimization, ///< Bounded RBF lower-confidence-bound search.
-        custom, ///< Application-defined algorithm, see TunerConfig::useStrategy().
+        custom, ///< Application-defined algorithm, see registerStrategy() and TunerConfig::useStrategy().
     };
 
     /** @brief Return the stable YAML spelling of a strategy kind. */
@@ -101,9 +104,8 @@ namespace alpakaTune
 
     /** @brief Parse the YAML spelling of a built-in strategy.
      *
-     * A custom strategy is an object and therefore selected in code with
-     * TunerConfig::useStrategy(); YAML cannot name one.
-     * @throws std::runtime_error if @p name is unsupported.
+     * The YAML loader additionally accepts every name given to registerStrategy().
+     * @throws std::runtime_error if @p name is not a built-in strategy.
      */
     [[nodiscard]] inline auto strategyFromName(std::string_view name) -> StrategyKind
     {
@@ -115,11 +117,10 @@ namespace alpakaTune
             return StrategyKind::simulatedAnnealing;
         if(name == "bayesian_optimization")
             return StrategyKind::bayesianOptimization;
-        if(name == "custom")
-            throw std::runtime_error{"A custom strategy cannot be selected in YAML; call "
-                                     "TunerConfig::useStrategy() in code."};
-        throw std::runtime_error{"YAML tuning.strategy must be exhaustive, random, simulated_annealing, or "
-                                 "bayesian_optimization."};
+        throw std::runtime_error{
+            "YAML tuning.strategy '" + std::string{name}
+            + "' is not exhaustive, random, simulated_annealing or bayesian_optimization, and no "
+              "strategy of that name was registered with alpakaTune::registerStrategy()."};
     }
 
     /** @brief Semantic category of one tuning dimension. */
@@ -342,10 +343,10 @@ namespace alpakaTune
      * disposition once. Both scheduled and activeDuplicate are accepted
      * recommendations.
      *
-     * Derive from this class and select the strategy with
-     * TunerConfig::useStrategy(). Only recommend() is mandatory. The tuner
-     * constructs one strategy per tuner and calls it from the thread that
-     * enqueues.
+     * Derive from this class, then select the strategy in code with
+     * TunerConfig::useStrategy() or register it with registerStrategy() to name
+     * it in YAML. Only recommend() is mandatory. The tuner constructs one
+     * strategy per tuner and calls it from the thread that enqueues.
      */
     class ParameterStrategy
     {
@@ -442,14 +443,30 @@ namespace alpakaTune
         }
     };
 
+    /** @brief Free-form settings of a custom strategy, for example a model path.
+     *
+     * They come from the YAML map `tuning.strategy_options` or from
+     * TunerConfig::strategyOptions. The tuner does not interpret them.
+     */
+    using StrategyOptions = std::map<std::string, std::string, std::less<>>;
+
+    /** @brief Everything a tuner hands to the factory of its strategy. */
+    struct StrategySetup
+    {
+        /** Description of the tuning task. */
+        TuningProblem problem;
+        /** Seed derived from TunerConfig::randomSeed and the tuner identity. Using
+         * only this seed for random decisions keeps a run reproducible. */
+        std::uint64_t seed{};
+        /** Settings of this strategy from the configuration. */
+        StrategyOptions options;
+    };
+
     /** @brief Constructs the strategy of one tuner.
      *
-     * Called once per tuner, at its first launch, with the description of the
-     * tuning problem and a seed derived from TunerConfig::randomSeed and the
-     * tuner identity. Using only this seed for random decisions keeps a run
-     * reproducible.
+     * Called once per tuner, at its first launch.
      */
-    using StrategyFactory = std::function<std::unique_ptr<ParameterStrategy>(TuningProblem const&, std::uint64_t)>;
+    using StrategyFactory = std::function<std::unique_ptr<ParameterStrategy>(StrategySetup const&)>;
 
     /** @brief An application-defined strategy and the name it is persisted under. */
     struct CustomStrategy
@@ -458,5 +475,83 @@ namespace alpakaTune
         std::string name;
         StrategyFactory make;
     };
+
+    namespace detail
+    {
+
+        /** Names that a custom strategy must not take. */
+        [[nodiscard]] inline auto isReservedStrategyName(std::string_view name) -> bool
+        {
+            for(auto builtIn :
+                {StrategyKind::exhaustive,
+                 StrategyKind::random,
+                 StrategyKind::simulatedAnnealing,
+                 StrategyKind::bayesianOptimization,
+                 StrategyKind::custom})
+                if(name == strategyName(builtIn))
+                    return true;
+            return false;
+        }
+
+        /** Process-wide strategies that YAML can select by name. */
+        struct StrategyRegistry
+        {
+            std::mutex mutex;
+            std::map<std::string, StrategyFactory, std::less<>> factories;
+        };
+
+        [[nodiscard]] inline auto strategyRegistry() -> StrategyRegistry&
+        {
+            static StrategyRegistry registry;
+            return registry;
+        }
+
+        /** The factory registered under @p name, or an empty function. */
+        [[nodiscard]] inline auto registeredStrategy(std::string_view name) -> StrategyFactory
+        {
+            auto& registry = strategyRegistry();
+            auto const lock = std::lock_guard{registry.mutex};
+            auto const found = registry.factories.find(name);
+            return found == registry.factories.end() ? StrategyFactory{} : found->second;
+        }
+
+    } // namespace detail
+
+    /** @brief Make a custom strategy selectable as `tuning.strategy: <name>` in YAML.
+     *
+     * Register before the configuration is loaded, that is before the first
+     * makeTuner() or tunerConfig() call that reads the YAML file naming the
+     * strategy. Registering a name again replaces its factory. A strategy that
+     * is only selected in code needs no registration; see
+     * TunerConfig::useStrategy().
+     *
+     * @param name identifies the strategy in YAML and in persistent histories.
+     * @param make constructs the strategy of each tuner that selects it.
+     * @throws std::invalid_argument for an empty or built-in name or an empty
+     * factory.
+     */
+    inline void registerStrategy(std::string name, StrategyFactory make)
+    {
+        if(name.empty())
+            throw std::invalid_argument{"A custom strategy needs a non-empty name."};
+        if(detail::isReservedStrategyName(name))
+            throw std::invalid_argument{"A custom strategy must not use the reserved name '" + name + "'."};
+        if(!make)
+            throw std::invalid_argument{"Strategy '" + name + "' needs a factory."};
+        auto& registry = detail::strategyRegistry();
+        auto const lock = std::lock_guard{registry.mutex};
+        registry.factories.insert_or_assign(std::move(name), std::move(make));
+    }
+
+    /** @brief Names of the registered strategies in alphabetical order. */
+    [[nodiscard]] inline auto registeredStrategyNames() -> std::vector<std::string>
+    {
+        auto& registry = detail::strategyRegistry();
+        auto const lock = std::lock_guard{registry.mutex};
+        auto names = std::vector<std::string>{};
+        for(auto const& entry : registry.factories)
+            names.push_back(entry.first);
+        return names;
+    }
 
 } // namespace alpakaTune

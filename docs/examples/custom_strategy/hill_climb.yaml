@@ -1,0 +1,12 @@
+# Selects the strategy that the example registers under this name.
+schema_version: 4
+tuning:
+  exploration: online
+  selection: fixed
+  strategy: hill_climb
+  # Handed to the strategy unchanged; the tuner does not interpret them.
+  strategy_options:
+    start: middle
+  runs_per_candidate: 3
+  minimum_runs_per_candidate: 3
+  maximum_executions: 300

@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -41,6 +42,7 @@ namespace
         std::size_t constructed{};
         std::optional<alpakaTune::TuningProblem> problem;
         std::uint64_t seed{};
+        alpakaTune::StrategyOptions options;
         std::vector<std::string> saved;
         std::vector<std::string> offered;
         std::vector<bool> permitted;
@@ -133,11 +135,12 @@ namespace
         auto config = baseConfig();
         config.useStrategy(
             std::move(name),
-            [log = std::move(log), acceptState](alpakaTune::TuningProblem const& problem, std::uint64_t seed)
+            [log = std::move(log), acceptState](alpakaTune::StrategySetup const& setup)
             {
                 ++log->constructed;
-                log->problem = problem;
-                log->seed = seed;
+                log->problem = setup.problem;
+                log->seed = setup.seed;
+                log->options = setup.options;
                 return std::make_unique<Descending>(log, acceptState);
             });
         return config;
@@ -282,8 +285,7 @@ TEST_CASE("an unusable custom strategy is reported at the first launch", "[custo
         auto config = baseConfig();
         config.useStrategy(
             "absent",
-            [](alpakaTune::TuningProblem const&, std::uint64_t)
-            { return std::unique_ptr<alpakaTune::ParameterStrategy>{}; });
+            [](alpakaTune::StrategySetup const&) { return std::unique_ptr<alpakaTune::ParameterStrategy>{}; });
         auto tuner = alpakaTune::makeTuner(
             config,
             alpakaTune::TunableBundle{level(alpakaTune::RVals{2, 4, 8})},
@@ -309,6 +311,93 @@ TEST_CASE("an unusable custom strategy is reported at the first launch", "[custo
         CHECK(log->problem->candidateCatalog);
     }
     alpaka::onHost::wait(queue);
+}
+
+TEST_CASE("a registered strategy is selected by name in YAML and receives its options", "[custom-strategy]")
+{
+    auto log = std::make_shared<Log>();
+    alpakaTune::registerStrategy(
+        "descending_registered",
+        [log](alpakaTune::StrategySetup const& setup)
+        {
+            ++log->constructed;
+            log->options = setup.options;
+            return std::make_unique<Descending>(log, true);
+        });
+    auto const names = alpakaTune::registeredStrategyNames();
+    CHECK(std::ranges::find(names, std::string{"descending_registered"}) != names.end());
+
+    auto const path = std::filesystem::temp_directory_path() / "alpakaTune-custom-strategy-test.yaml";
+    auto load = [&](std::string const& strategyLines)
+    {
+        {
+            auto output = std::ofstream{path};
+            output << "schema_version: 4\ntuning:\n  selection: fixed\n  runs_per_candidate: 1\n"
+                      "  maximum_executions: 1000\n"
+                   << strategyLines;
+        }
+        return alpakaTune::TunerConfig::fromYaml(path);
+    };
+
+    auto const config
+        = load("  strategy: descending_registered\n  strategy_options:\n    model: weights.bin\n    depth: 3\n");
+    CHECK(config.strategy == alpakaTune::StrategyKind::custom);
+    CHECK(config.selectedStrategyName() == "descending_registered");
+    auto const expected = alpakaTune::StrategyOptions{{"depth", "3"}, {"model", "weights.bin"}};
+    CHECK(config.strategyOptions == expected);
+
+    auto device = hostDevice();
+    auto queue = alpakaTune::makeQueue(device, alpaka::queueKind::nonBlocking, alpakaTune::timing::disabled);
+    auto tuner = alpakaTune::makeTuner(
+        config,
+        alpakaTune::TunableBundle{level(alpakaTune::RVals{2, 4, 8})},
+        device,
+        alpakaTune::customMetric("cost"));
+    launch(tuner, queue, alpaka::KernelBundle{Kernel{}, level});
+    CHECK(log->constructed == 1u);
+    CHECK(log->options == expected);
+    CHECK(tuner.lastConfig().candidateIndex == 2u);
+    alpaka::onHost::wait(queue);
+
+    CHECK_THROWS_WITH(
+        load("  strategy: never_registered\n"),
+        ContainsSubstring("YAML tuning.strategy 'never_registered' is not")
+            && ContainsSubstring("no strategy of that name was registered"));
+    CHECK_THROWS_WITH(
+        load("  strategy: descending_registered\n  strategy_options:\n    model: [1, 2]\n"),
+        ContainsSubstring("YAML tuning.strategy_options.model must be a single value"));
+    std::filesystem::remove(path);
+}
+
+TEST_CASE("options given in code reach the strategy", "[custom-strategy]")
+{
+    auto device = hostDevice();
+    auto queue = alpakaTune::makeQueue(device, alpaka::queueKind::nonBlocking, alpakaTune::timing::disabled);
+    auto log = std::make_shared<Log>();
+    auto config = descendingConfig(log);
+    config.strategyOptions = {{"start", "first"}};
+    auto tuner = alpakaTune::makeTuner(
+        config,
+        alpakaTune::TunableBundle{level(alpakaTune::RVals{2, 4, 8})},
+        device,
+        alpakaTune::customMetric("cost"));
+    launch(tuner, queue, alpaka::KernelBundle{Kernel{}, level});
+    CHECK(log->options == alpakaTune::StrategyOptions{{"start", "first"}});
+    alpaka::onHost::wait(queue);
+}
+
+TEST_CASE("a strategy cannot be registered under an unusable name", "[custom-strategy]")
+{
+    auto const make
+        = [](alpakaTune::StrategySetup const&) { return std::unique_ptr<alpakaTune::ParameterStrategy>{}; };
+    CHECK_THROWS_WITH(alpakaTune::registerStrategy("", make), ContainsSubstring("non-empty name"));
+    CHECK_THROWS_WITH(alpakaTune::registerStrategy("random", make), ContainsSubstring("reserved name 'random'"));
+    CHECK_THROWS_WITH(alpakaTune::registerStrategy("custom", make), ContainsSubstring("reserved name 'custom'"));
+    CHECK_THROWS_WITH(
+        alpakaTune::registerStrategy("unusable", alpakaTune::StrategyFactory{}),
+        ContainsSubstring("Strategy 'unusable' needs a factory"));
+    auto const names = alpakaTune::registeredStrategyNames();
+    CHECK(std::ranges::find(names, std::string{"unusable"}) == names.end());
 }
 
 #if ALPAKA_TUNE_HAS_JSON

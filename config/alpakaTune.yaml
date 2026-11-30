@@ -7,7 +7,9 @@ tuning:
   # Fixed selection after exploration completes may opt into a production
   # path with no timing events, observations, or history bookkeeping.
   replay_fast_path: false
-  # exhaustive, random, simulated_annealing, or bayesian_optimization
+  # exhaustive, random, simulated_annealing, bayesian_optimization, or a name
+  # registered with alpakaTune::registerStrategy(); a registered strategy may
+  # take settings in a strategy_options map.
   strategy: exhaustive
   random_seed: 0
   # Hard cap; a record may retire earlier when its CI criterion is met or if it was retired by the Mann Whitney U test

@@ -232,7 +232,15 @@ add_executable(alpakaTune_custom_strategy_example ${PROJECT_SOURCE_DIR}/docs/exa
 target_link_libraries(alpakaTune_custom_strategy_example PRIVATE alpakaTune::alpakaTune)
 alpaka_finalize(alpakaTune_custom_strategy_example)
 add_test(NAME alpakaTune_custom_strategy_example COMMAND alpakaTune_custom_strategy_example)
-set_tests_properties(alpakaTune_custom_strategy_example PROPERTIES TIMEOUT 120 LABELS documentation)
+add_test(
+    NAME alpakaTune_custom_strategy_example_yaml
+    COMMAND alpakaTune_custom_strategy_example ${PROJECT_SOURCE_DIR}/docs/examples/custom_strategy/hill_climb.yaml
+)
+set_tests_properties(
+    alpakaTune_custom_strategy_example
+    alpakaTune_custom_strategy_example_yaml
+    PROPERTIES TIMEOUT 120 LABELS documentation
+)
 
 add_executable(alpakaTune_managed_space_tests managed_space.cpp)
 target_link_libraries(alpakaTune_managed_space_tests PRIVATE alpakaTune::alpakaTune Catch2::Catch2WithMain)
