@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 """Offline CMake regression: the tuner owns alpaka, metrics reuses it."""
 
+import argparse
 import pathlib
 import subprocess
 import tempfile
@@ -16,7 +17,25 @@ def run(*args):
         raise RuntimeError(result.stdout)
 
 
+def parse_arguments():
+    """The enclosing build passes its own tools, so the test needs nothing else on the PATH."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cmake", default="cmake", help="CMake executable")
+    parser.add_argument("--generator", default="", help="CMake generator; empty selects CMake's default")
+    parser.add_argument("--make-program", default="", help="Build program of the generator")
+    parser.add_argument("--cxx-compiler", default="", help="C++ compiler")
+    return parser.parse_args()
+
+
 def main():
+    arguments = parse_arguments()
+    toolchain = []
+    if arguments.generator:
+        toolchain += ["-G", arguments.generator]
+    if arguments.make_program:
+        toolchain.append(f"-DCMAKE_MAKE_PROGRAM={arguments.make_program}")
+    if arguments.cxx_compiler:
+        toolchain.append(f"-DCMAKE_CXX_COMPILER={arguments.cxx_compiler}")
     with tempfile.TemporaryDirectory(prefix="alpakaTune-dependencies-") as temporary:
         directory = pathlib.Path(temporary)
         for owner, version in (("standalone", 1),):
@@ -82,13 +101,13 @@ target_link_libraries(consumer PRIVATE alpaka::alpaka)
         build = directory / "build"
         for enabled in ("OFF", "ON", "OFF", "ON"):
             run(
-                "cmake", "-S", str(project), "-B", str(build), "-G", "Ninja",
+                arguments.cmake, "-S", str(project), "-B", str(build), *toolchain,
                 f"-DalpakaTune_DEP_METRICS={enabled}",
                 f"-DFETCHCONTENT_SOURCE_DIR_ALPAKA={directory / 'standalone'}",
                 f"-DFETCHCONTENT_SOURCE_DIR_ALPAKAMETRICS={metrics}",
                 "-DFETCHCONTENT_TRY_FIND_PACKAGE_MODE=ALWAYS",
             )
-            run("cmake", "--build", str(build))
+            run(arguments.cmake, "--build", str(build))
             run(str(build / "consumer"))
     print("OFF -> ON -> OFF -> ON rebuilt with the tuner's alpaka")
 

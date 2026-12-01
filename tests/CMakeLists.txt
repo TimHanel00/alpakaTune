@@ -273,9 +273,13 @@ endif()
 
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
+    # The nested configure uses the tools of this build instead of whatever is on the PATH.
     add_test(
         NAME alpakaTune_dependency_switching
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/dependency_switching.py
+        COMMAND
+            ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/dependency_switching.py "--cmake=${CMAKE_COMMAND}"
+            "--generator=${CMAKE_GENERATOR}" "--make-program=${CMAKE_MAKE_PROGRAM}"
+            "--cxx-compiler=${CMAKE_CXX_COMPILER}"
     )
 endif()
 
