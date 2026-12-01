@@ -65,6 +65,7 @@ Five concepts to keep in mind
    persistence
    execution_reference
    advanced_objectives
+   api_reference
 
 Experimental metrics
 --------------------
