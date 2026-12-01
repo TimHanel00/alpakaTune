@@ -41,14 +41,14 @@ int main()
                 auto frame = alpaka::onHost::getFrameSpec(device, executor, values.getExtents());
                 // Generate frame counts and extents with the same logical coverage.
                 auto launchChoices = alpakaTune::makeAutomaticLaunchTuning(frame);
-                // This overload loads the default YAML policy.
+                // Create a tuner instance based on a default config for these launch choices
                 auto tuner = alpakaTune::makeTuner(alpakaTune::TunableBundle{launchChoices}, device);
-                // Bind the kernel to the buffer view.
-                auto bundle = alpaka::KernelBundle{Increment{}, values.getMdSpan()};
-
                 // Select a launch shape on each call; timings guide later choices.
                 for(std::size_t step = 0u; step < 100u; ++step)
-                    tuner.enqueue(queue, frame, bundle);
+                    /* Tuner::enqueue mirrors the familiar alpaka syntax.
+                     * The kernel is executed once on each step.
+                     * The tuner instance holds a state which tracks the tuning process. */
+                    tuner.enqueue(queue, frame, alpaka::KernelBundle{Increment{}, values.getMdSpan()});
                 // Finish queued work before the buffer is destroyed.
                 alpaka::onHost::wait(queue);
             }
