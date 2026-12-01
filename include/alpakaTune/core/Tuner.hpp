@@ -4223,8 +4223,8 @@ namespace alpakaTune
                             return false;
                         restored.emplace_back(
                             *candidate,
-                            record.at("median_metric_value").get<double>(),
-                            record.at("measurement_count").get<std::size_t>());
+                            record.at("median_metric_value").template get<double>(),
+                            record.at("measurement_count").template get<std::size_t>());
                     }
                 }
                 else
