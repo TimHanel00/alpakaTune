@@ -65,6 +65,19 @@ namespace
         if(!selector.isAvailable())
             return EXIT_SUCCESS;
         auto device = selector.makeDevice(0u);
+#if ALPAKA_LANG_ONEAPI
+        // The kernel sums in double precision, which SYCL devices such as Intel GPUs need not support.
+        if constexpr(ALPAKA_TYPEOF(device.getApi()){} == alpaka::api::oneApi)
+        {
+            if(device.getNativeHandle().first.template get_info<sycl::info::device::double_fp_config>().empty())
+            {
+                std::cout << alpaka::onHost::getName(device)
+                          << " does not support double precision; skipping this device. Set "
+                             "IGC_EnableDPEmulation=1 and OverrideDefaultFP64Settings=1 to enable emulation.\n";
+                return EXIT_SUCCESS;
+            }
+        }
+#endif
         auto queue = device.makeQueue(alpaka::queueKind::nonBlocking);
         auto tuningQueue = alpakaTune::makeQueue(device, alpaka::queueKind::nonBlocking, alpakaTune::timing::enabled);
         auto hostResult = alpaka::onHost::allocHost<double>(1u);
