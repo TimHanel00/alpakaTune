@@ -24,4 +24,4 @@ First release of alpakaTune, a header-only C++20 library for tuning launch shape
 - A bounded record of recent launches (`Tuner::history`, `TunerConfig::executionHistoryLimit`) and a launch counter
   (`Tuner::launchCount`).
 - Version macros in `alpakaTune/version.hpp`.
-- Examples, a benchmark runner and visualizer, and a user guide.
+- Examples, a benchmark runner and visualizer, a user guide and an API reference.
