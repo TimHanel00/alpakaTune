@@ -372,6 +372,20 @@ namespace workflowTests
         else
             throw std::runtime_error{"Unknown workflow"};
     }
+
+    /** Run a workflow on the first device of an explicitly requested GPU backend. */
+    void runOnGpu(
+        auto deviceSpec,
+        auto executor,
+        std::string const& backend,
+        std::string const& workflow,
+        std::filesystem::path const& directory,
+        bool replay)
+    {
+        auto selector = alpaka::onHost::makeDeviceSelector(deviceSpec);
+        require(selector.isAvailable(), "Requested " + backend + " device unavailable");
+        run(selector.makeDevice(0u), executor, workflow, directory, replay);
+    }
 } // namespace workflowTests
 
 int main(int argc, char** argv)
@@ -382,10 +396,13 @@ int main(int argc, char** argv)
         require(
             argc >= 2,
             "Usage: workflows pipeline|stencil|quality "
-            "[stage|replay directory] [--cuda]");
+            "[stage|replay directory] [--cuda|--hip|--oneapi]");
         std::string const workflow{argv[1]};
-        bool const cuda = std::string{argv[argc - 1]} == "--cuda";
-        int const argumentCount = argc - (cuda ? 1 : 0);
+        std::string const lastArgument{argv[argc - 1]};
+        bool const cuda = lastArgument == "--cuda";
+        bool const hip = lastArgument == "--hip";
+        bool const oneApi = lastArgument == "--oneapi";
+        int const argumentCount = argc - (cuda || hip || oneApi ? 1 : 0);
         require(argumentCount == 2 || argumentCount == 4, "Invalid workflow arguments");
         if(argumentCount == 4)
             require(
@@ -414,12 +431,43 @@ int main(int argc, char** argv)
         if(cuda)
         {
 #if defined(ALPAKA_CMAKE_TARGET_CUDA)
-            auto selector = alpaka::onHost::makeDeviceSelector(
-                alpaka::onHost::DeviceSpec{alpaka::api::cuda, alpaka::deviceKind::nvidiaGpu});
-            require(selector.isAvailable(), "Requested CUDA device unavailable");
-            run(selector.makeDevice(0u), alpaka::exec::gpuCuda, workflow, directory, replay);
+            runOnGpu(
+                alpaka::onHost::DeviceSpec{alpaka::api::cuda, alpaka::deviceKind::nvidiaGpu},
+                alpaka::exec::gpuCuda,
+                "CUDA",
+                workflow,
+                directory,
+                replay);
 #else
             throw std::runtime_error{"CUDA was not compiled into this executable"};
+#endif
+        }
+        else if(hip)
+        {
+#if defined(ALPAKA_CMAKE_TARGET_HIP)
+            runOnGpu(
+                alpaka::onHost::DeviceSpec{alpaka::api::hip, alpaka::deviceKind::amdGpu},
+                alpaka::exec::gpuHip,
+                "HIP",
+                workflow,
+                directory,
+                replay);
+#else
+            throw std::runtime_error{"HIP was not compiled into this executable"};
+#endif
+        }
+        else if(oneApi)
+        {
+#if defined(ALPAKA_CMAKE_TARGET_ONEAPI)
+            runOnGpu(
+                alpaka::onHost::DeviceSpec{alpaka::api::oneApi, alpaka::deviceKind::intelGpu},
+                alpaka::exec::oneApi,
+                "oneAPI",
+                workflow,
+                directory,
+                replay);
+#else
+            throw std::runtime_error{"oneAPI was not compiled into this executable"};
 #endif
         }
         else

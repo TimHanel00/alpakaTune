@@ -20,7 +20,8 @@ run training before replay, including when selecting only the replay test.
 The three in-memory workflows also work with persistence disabled.
 
 The executable uses the host device by default. Its workload functions accept a
-deduced device and executor; a CUDA build can run the same assertions on a GPU:
+deduced device and executor; a GPU build can run the same assertions on a GPU.
+`--cuda` selects an NVIDIA GPU, `--hip` an AMD GPU and `--oneapi` an Intel GPU:
 
 ```sh
 build/tests/alpakaTune_workflow_tests pipeline --cuda
@@ -30,7 +31,7 @@ build/tests/alpakaTune_workflow_tests pipeline stage build/gpu-workflow-history 
 build/tests/alpakaTune_workflow_tests pipeline replay build/gpu-workflow-history --cuda
 ```
 
-Requesting CUDA fails if it was not compiled in or no CUDA device is available.
+Requesting a backend fails if it was not compiled in or has no device available.
 GPU execution is explicit so compiler-only CI jobs do not require GPU hardware.
 
 ## Adaptive Pi objective tests
